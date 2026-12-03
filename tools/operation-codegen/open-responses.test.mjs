@@ -76,6 +76,8 @@ const receipt = () => ({
   meta: { next_cursor: null },
 });
 
+// @provenance verification: examples
+// @provenance rule: rule_response_validators_accept_unknown_fields
 test('a response validator accepts an unknown field at every depth', async () => {
   const document = contract();
   const original = structuredClone(document);
@@ -114,6 +116,8 @@ test('a response validator still refuses a missing or wrongly typed field', asyn
   }
 });
 
+// @provenance verification: examples
+// @provenance rule: rule_request_validators_refuse_unknown_fields
 test('a request validator compiled in the same call still refuses an unknown field', async () => {
   const wire = await load(contract(), ['ReplyReceipt', 'ReplyRequest']);
   assert.equal(wire.ReplyRequest({ text: 'Agreed.', author: { name: 'Ben' } }), true);

@@ -9,6 +9,7 @@ use provenance_core::{
     packet_qualifies_proposal, validate_optional_confidence_score, AssertionRecord, Contribution,
     DispositionRecord, IdeationRecord, ProposalCard, ScopeId, SynthesisPacket,
 };
+use provenance_macros::rule;
 use provenance_porcelain::swarm_backtrace::{
     SwarmBacktraceLandInput, SwarmBacktraceLandOutput, SwarmBacktraceLandPort,
 };
@@ -155,12 +156,13 @@ fn read_contribution_file(path: &Utf8Path) -> anyhow::Result<Vec<Contribution>> 
     deserialize_landing_value(path, "contribution", value).map(|contribution| vec![contribution])
 }
 
-/// Reads the merge output from its named files only, so that other files in
-/// the run directory, such as scratch copies of single records, do not stop
-/// the landing.
+/// Reads the merge output only from `merge/merged.json`, `merged.json` and
+/// `merge.json`, so that other files in the run directory, such as scratch
+/// copies of single records, have no effect on the landing.
 ///
 /// A `merge/` directory that holds `.json` files but no `merged.json` is
 /// refused: its merge output has another name and would not land.
+#[rule("rule_swarm_land_reads_contract_paths")]
 fn read_merge_outputs(run_dir: &Utf8Path) -> anyhow::Result<MergeRecords> {
     // Joined by components, so that on Windows the path has one separator form.
     let merged = run_dir.join("merge").join("merged.json");

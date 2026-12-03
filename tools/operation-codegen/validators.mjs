@@ -105,8 +105,9 @@ function directionClosures(document) {
 /**
  * The components that a response can reach. A component that a request can
  * also reach stops generation, so that opening responses never opens a
- * request.
+ * request and request validators keep refusing unknown fields.
  */
+// @provenance rule: rule_request_validators_refuse_unknown_fields
 export function responseClosure(document) {
   const { responses, shared } = directionClosures(document);
   if (shared.length) throw new Error(`A request and a response share these schema components: ${shared.join(', ')}. Response validators ignore unknown fields and request validators refuse them, so each component must belong to one side.`);
@@ -121,6 +122,9 @@ function openObjects(node) {
   });
 }
 
+// Opens each component that a response can reach, so that response
+// validators accept unknown fields at each depth.
+// @provenance rule: rule_response_validators_accept_unknown_fields
 function responseValidationSchemas(document) {
   const schemas = structuredClone(document.components.schemas);
   for (const name of responseClosure(document)) openObjects(schemas[name]);

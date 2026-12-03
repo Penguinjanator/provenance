@@ -56,6 +56,7 @@ use crate::support;
 #[cfg(feature = "test-fixture")]
 #[tokio::test]
 #[verifies("rule_unknown_request_field_names_accepted_fields", examples)]
+#[verifies("rule_request_validators_refuse_unknown_fields", examples)]
 async fn an_unknown_request_field_names_itself_and_the_accepted_fields() {
     use support::resource_http::{call, host};
     let repo = support::records::Repository::new("The shared graph is readable.");
