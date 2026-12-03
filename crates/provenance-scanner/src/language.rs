@@ -20,8 +20,8 @@ impl Language {
         match ext {
             "rs" => Some(Self::Rust),
             "py" => Some(Self::Python),
-            "js" | "jsx" => Some(Self::JavaScript),
-            "ts" | "tsx" => Some(Self::TypeScript),
+            "js" | "jsx" | "mjs" | "cjs" => Some(Self::JavaScript),
+            "ts" | "tsx" | "mts" | "cts" => Some(Self::TypeScript),
             "java" => Some(Self::Java),
             "go" => Some(Self::Go),
             _ => None,
