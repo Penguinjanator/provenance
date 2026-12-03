@@ -53,11 +53,31 @@ pub fn fail(layer: &str, case: &Case, violation: &Violation) -> ! {
         }
     }
     panic!(
-        "simulation law {law} broken in layer {layer}: {detail}\nseed: {seed}\nto replay the case, paste the #[hegel::reproduce_failure] line below on the test\nsteps: {json}",
+        "simulation law {law} broken in layer {layer}: {detail}\nseed: {seed}\nto replay the case, {step}\nsteps: {json}",
         law = violation.law,
+        step = replay_step(layer),
         detail = violation.detail,
         seed = failure.seed.as_deref().unwrap_or("none (derandomized or random)"),
     );
+}
+
+/// The step that replays a case of `layer` with the blob that Hegel prints.
+///
+/// The engine and contract tests use `#[hegel::test]`, which accepts the
+/// attribute. The CLI test uses the `Hegel::new` builder, which accepts the
+/// blob as a call.
+fn replay_step(layer: &str) -> &'static str {
+    match layer {
+        "engine" | "contract" => {
+            "paste the #[hegel::reproduce_failure] line below on the test, below #[hegel::test]"
+        }
+        cli if cli.starts_with("cli") => {
+            "add .reproduce_failure(\"<blob>\") with the blob below to the Hegel::new builder of random_cases_keep_the_laws_through_the_cli, before .run()"
+        }
+        _ => {
+            "for a #[hegel::test] test, paste the #[hegel::reproduce_failure] line below the #[hegel::test] line; for a Hegel::new builder, add .reproduce_failure(\"<blob>\") before .run()"
+        }
+    }
 }
 
 /// Fails a run of a planted fault or of one law with the law that it saw.
@@ -101,4 +121,30 @@ pub fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
                 .map(|text| (*text).to_owned())
         })
         .unwrap_or_else(|| "a panic without text".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replay_step;
+
+    #[test]
+    fn the_replay_step_follows_the_layer() {
+        for layer in ["engine", "contract"] {
+            let step = replay_step(layer);
+            assert!(step.contains("below #[hegel::test]"), "{step}");
+            assert!(!step.contains(".run()"), "{step}");
+        }
+        let cli = replay_step("cli-linux");
+        assert!(cli.contains(".reproduce_failure(\"<blob>\")"), "{cli}");
+        assert!(cli.contains("before .run()"), "{cli}");
+        assert!(
+            cli.contains("random_cases_keep_the_laws_through_the_cli"),
+            "{cli}"
+        );
+        let other = replay_step("other");
+        assert!(
+            other.contains("#[hegel::test]") && other.contains("before .run()"),
+            "{other}"
+        );
+    }
 }

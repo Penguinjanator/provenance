@@ -27,8 +27,9 @@ pub enum Step {
     /// Gives `op` to an engine, gives the engine turns until it waits to
     /// publish, then lands `outside` outside every engine. So the engine
     /// publishes on a moved base. The CLI layer reads the etag of an update,
-    /// merges the outside write, and sends the update with that etag; it
-    /// runs another write after the outside write.
+    /// merges the outside write, and sends the update with that etag; when
+    /// the outside write has no public route, it sends an update on the
+    /// current etag. It runs another write after the outside write.
     WriteOnMovedBase {
         engine: u8,
         op: Operation,
