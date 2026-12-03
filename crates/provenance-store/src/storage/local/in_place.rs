@@ -141,7 +141,7 @@ pub fn install(
             Some(source) => {
                 require_digest(&source, put, "staged file")?;
                 unchanged(&target, put.before, Some(put.sha256))?;
-                replaces.push((put, source, target));
+                replaces.push((source, target));
             }
             None => require_installed(&staged, &target, put)?,
         }
@@ -150,16 +150,16 @@ pub fn install(
     for delete in &changes.deletes {
         let target = live_file(&state, &delete.key)?;
         if unchanged(&target, delete.before, None)?.is_some() {
-            removals.push((&delete.key, target));
+            removals.push(target);
         }
     }
-    for (put, source, target) in replaces {
+    for (source, target) in replaces {
         install_staged_file(&source, &target)
-            .map_err(|error| in_use(live, &target, &put.key, error))?;
+            .map_err(|error| in_use(live, &[&target, &source], error))?;
         crate::test_probes::at("state_file_installed")?;
     }
-    for (key, target) in removals {
-        remove_synced_file(&target).map_err(|error| in_use(live, &target, key, error))?;
+    for target in removals {
+        remove_synced_file(&target).map_err(|error| in_use(live, &[&target], error))?;
     }
     crate::test_probes::at("state_installed")
 }
@@ -251,8 +251,9 @@ fn require_installed(staged: &Utf8Path, target: &Utf8Path, put: &Put) -> anyhow:
     Ok(())
 }
 
-/// A live state file that a different process has open with no delete
-/// sharing, so that the store cannot replace or remove it.
+/// A state file, or the staged file of a write, that a different process
+/// has open with no delete sharing, so that the store cannot replace,
+/// move or remove it.
 #[derive(Debug, thiserror::Error)]
 #[error(
     "a different process has the state file {path} open and does not let other processes \
@@ -268,30 +269,43 @@ pub struct StateFileInUse {
     pub source: std::io::Error,
 }
 
-/// The error of an install or a removal of the live file `target` of
-/// `key`. When a different process holds the file with no delete sharing
-/// (see [`held_by_another_process`]), the error is a [`StateFileInUse`].
-/// Each other error stays as it is.
+/// The error of an install or a removal that changes `files`: the live
+/// file, and for an install the staged file that moves onto it. When a
+/// different process holds one of them with no delete sharing (see
+/// [`held_by_another_process`]), the error is a [`StateFileInUse`] that
+/// names that file. Each other error stays as it is.
 #[rule("rule_held_record_file_refusal_names_the_file")]
-fn in_use(
-    live: &ProvenanceLayout,
-    target: &Utf8Path,
-    key: &str,
-    error: anyhow::Error,
-) -> anyhow::Error {
+fn in_use(live: &ProvenanceLayout, files: &[&Utf8Path], error: anyhow::Error) -> anyhow::Error {
     let code = error
         .chain()
         .find_map(|cause| cause.downcast_ref::<std::io::Error>())
         .and_then(std::io::Error::raw_os_error);
-    match code {
-        Some(code) if held_by_another_process(target, code) => StateFileInUse {
-            path: key_path(&live.state_dir(), key),
-            file: format!(".provenance/state/{key}"),
+    let held = code.and_then(|code| {
+        files
+            .iter()
+            .find(|path| held_by_another_process(path, code))
+            .map(|path| (*path, code))
+    });
+    match held {
+        Some((path, code)) => StateFileInUse {
+            path: path.to_owned(),
+            file: repository_file(live, path),
             source: std::io::Error::from_raw_os_error(code),
         }
         .into(),
-        _ => error,
+        None => error,
     }
+}
+
+/// The path of `path` relative to the repository of `live`, with `/`
+/// between its parts.
+fn repository_file(live: &ProvenanceLayout, path: &Utf8Path) -> String {
+    let relative = path.strip_prefix(live.root()).unwrap_or(path);
+    relative
+        .components()
+        .map(|part| part.as_str())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// The change list of `transaction`. Each key must be a state key, so that

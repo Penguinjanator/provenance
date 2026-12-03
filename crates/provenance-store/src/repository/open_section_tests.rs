@@ -2,34 +2,52 @@
 
 use super::Repository;
 use crate::cache::tests::fixtures::seeded_layout;
-use crate::test_probes;
+use crate::publication::with_repository_publication;
 use provenance_macros::verifies;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-/// The probe at the read of the settings file asks whether the publication
-/// lock is held while the open runs. The open holds the section, so the
-/// lock is held, and a write of a different process cannot replace a state
-/// file during the read.
+/// A writer changes the settings file in two steps in each of its
+/// sections: first to bytes that do not parse, then back to valid
+/// settings. Each open on a second thread reads the settings in its own
+/// section, so it never reads the bytes of the first step. Threads that
+/// keep each core busy make the open stop for a time between two of its
+/// steps, as a loaded machine does.
 #[test]
 #[verifies("rule_open_reads_settings_in_the_section", examples)]
-fn open_reads_the_settings_and_the_dictionary_in_the_publication_section() {
+fn an_open_never_reads_the_settings_that_a_section_changes_in_part() {
     let (_directory, layout, _scope) = seeded_layout();
-    let held = std::rc::Rc::new(std::cell::Cell::new(None));
-    test_probes::arm("open_settings_read", {
-        let held = held.clone();
-        let layout = layout.clone();
-        move || {
-            held.set(Some(test_probes::publication_lock_is_held(&layout)));
-            Ok(())
+    let settings = layout.provenance_dir().join("settings.json");
+    std::fs::write(&settings, "{}").unwrap();
+    let stop = AtomicBool::new(false);
+    let cores = std::thread::available_parallelism().map_or(2, usize::from);
+
+    let failures = std::thread::scope(|scope| {
+        for _ in 0..cores {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    std::hint::spin_loop();
+                }
+            });
         }
+        scope.spawn(|| {
+            while !stop.load(Ordering::SeqCst) {
+                with_repository_publication(&layout, |_| {
+                    std::fs::write(&settings, "{")?;
+                    std::thread::sleep(Duration::from_millis(2));
+                    std::fs::write(&settings, "{}")?;
+                    Ok(())
+                })
+                .unwrap();
+            }
+        });
+        let failures = (0..500)
+            .filter_map(|_| Repository::open(layout.root(), "default").err())
+            .map(|failure| failure.to_string())
+            .collect::<Vec<_>>();
+        stop.store(true, Ordering::SeqCst);
+        failures
     });
 
-    let opened = Repository::open(layout.root(), "default");
-    test_probes::disarm("open_settings_read");
-
-    opened.unwrap();
-    assert_eq!(
-        held.get(),
-        Some(true),
-        "the open read the settings in the section"
-    );
+    assert_eq!(failures, Vec::<String>::new());
 }

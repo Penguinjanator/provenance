@@ -96,11 +96,9 @@ impl Repository {
     pub fn open(root: impl AsRef<Path>, scope: &str) -> Result<Self, OpenFailure> {
         let root = canonical_root(root.as_ref())?;
         let layout = ProvenanceLayout::new(root.clone());
-        let (manifest, settings, dictionary) = with_initialized_graph(&layout, |manifest| {
-            let (settings, dictionary) = read_open_files(&layout)?;
-            Ok((manifest, settings, dictionary))
-        })
-        .map_err(gate_failure)?;
+        let (manifest, (settings, dictionary)) =
+            with_initialized_graph(&layout, |manifest| Ok((manifest, read_open_files(&layout))))
+                .map_err(gate_failure)?;
         let scope = declared_scope(&manifest, scope)?.id.clone();
         let settings = settings?;
         let history = Arc::new(crate::state_store::GitHistory::new(root.clone()));
@@ -441,16 +439,14 @@ fn canonical_root(path: &Path) -> Result<Utf8PathBuf, OpenFailure> {
 #[cfg(feature = "host")]
 fn read_open_files(
     layout: &ProvenanceLayout,
-) -> anyhow::Result<(
+) -> (
     Result<Settings, crate::settings::SettingsError>,
     Option<crate::dictionary_reference::ProjectDictionary>,
-)> {
-    crate::test_probes::at("open_settings_read")?;
-    let settings = Settings::load(layout);
-    Ok((
-        settings,
+) {
+    (
+        Settings::load(layout),
         crate::dictionary_reference::load_project_dictionary(layout),
-    ))
+    )
 }
 
 #[cfg(feature = "host")]

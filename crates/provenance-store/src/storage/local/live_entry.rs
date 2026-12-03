@@ -134,12 +134,13 @@ fn file_system(path: &Utf8Path) -> std::io::Result<u64> {
     Ok(u64::from(information.dwVolumeSerialNumber))
 }
 
-/// Whether the replace or the removal of the live file at `path` failed with
-/// `code` because a different process has the file open with no delete
-/// sharing. A sharing violation (32) always means that. An access denial
-/// (5) means that only when an open of the file for deletion with full
-/// sharing gives a sharing violation: a read-only attribute or an access
-/// list that refuses the change lets that open pass or gives a denial.
+/// Whether a replace or a removal that failed with `code` failed because a
+/// different process has the file at `path` open with no delete sharing. A
+/// sharing violation (32) or an access denial (5) means that only when an
+/// open of the file for deletion with full sharing gives a sharing
+/// violation. A rename gives a sharing violation also when the other file
+/// of the rename is held, and a read-only attribute or an access list that
+/// refuses the change lets that open pass or gives a denial.
 #[cfg(windows)]
 pub fn held_by_another_process(path: &Utf8Path, code: i32) -> bool {
     use std::os::windows::fs::OpenOptionsExt as _;
@@ -148,10 +149,7 @@ pub fn held_by_another_process(path: &Utf8Path, code: i32) -> bool {
         DELETE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
     let sharing = i32::try_from(ERROR_SHARING_VIOLATION).ok();
-    if Some(code) == sharing {
-        return true;
-    }
-    if Some(code) != i32::try_from(ERROR_ACCESS_DENIED).ok() {
+    if Some(code) != sharing && Some(code) != i32::try_from(ERROR_ACCESS_DENIED).ok() {
         return false;
     }
     let Ok(extended) = crate::long_path::extended(path) else {

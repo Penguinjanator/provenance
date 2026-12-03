@@ -54,7 +54,9 @@ pub enum InstallState {
 }
 
 /// Lands `writes` on the state directory of `live`, with the working-tree
-/// file of `hook`. The cost is proportional to the changed bytes.
+/// file of `hook`. The write copies and reads only the changed files, but
+/// it first examines each entry of the state directory for a link, so the
+/// cost also increases with the number of state files.
 #[rule("rule_live_projection_shows_only_published_state")]
 pub fn land(
     live: &ProvenanceLayout,
