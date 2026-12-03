@@ -381,9 +381,14 @@ fn no_projection(layout: &ProvenanceLayout, error: &anyhow::Error) -> anyhow::Er
     ReadRefusal::NoProjection { cause: Some(cause) }.into()
 }
 
-/// The display chain of `error` with each cause whose text already ends the
-/// chain left out. An error of the database gives the text of its source in
-/// its own text, so that the chain gives that text one time.
+/// The display chain of a read database error, with each cause whose text
+/// already ends the chain left out. An error of the database gives the text
+/// of its source in its own text, so that the chain gives that text one time.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct DatabaseError(String);
+
+/// The [`DatabaseError`] of `error`.
 fn once(error: &anyhow::Error) -> anyhow::Error {
     let text = error.chain().fold(String::new(), |text, cause| {
         let cause = cause.to_string();
@@ -393,7 +398,7 @@ fn once(error: &anyhow::Error) -> anyhow::Error {
             _ => format!("{text}: {cause}"),
         }
     });
-    anyhow::Error::msg(text)
+    DatabaseError(text).into()
 }
 
 /// `error` with the root of the repository of `layout`, so that its text
