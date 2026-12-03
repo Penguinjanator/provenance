@@ -33,7 +33,8 @@ async function rendererValidator(operation: string, name?: string): Promise<Vali
 
 // The record types on which the page starts Discussions and decides or withdraws reviews.
 // `plural` is the prefix of the Discussion validators. `owner` is the field that the page
-// copies into `declared_by` of a rejection; a withdrawal always copies `declared_by`.
+// copies into `declared_by` of a Discussion write, a rejection, and a withdrawal: a
+// Resolution keeps its owner in `made_by`, and a Topic or a Question has no owner.
 const kinds = [
   { kind: 'requirement', type: 'Requirement', plural: 'Requirements', owner: 'declared_by' },
   { kind: 'rule', type: 'Rule', plural: 'Rules', owner: 'declared_by' },
@@ -172,7 +173,7 @@ const { failures, summary } = await withFixtureHost(binaryArg, repository => {
 
   // The review decisions, with the request bodies that the page sends: an acceptance names
   // the record, a rejection has feedback and the owner, and a withdrawal has the actor object
-  // and the `declared_by` field of the record.
+  // and the owner.
   for (const kind of kinds) {
     for (const decision of ['accepted', 'rejected', 'withdrawn'] as const) {
       const id = recordId(kind, decision);
@@ -185,7 +186,7 @@ const { failures, summary } = await withFixtureHost(binaryArg, repository => {
       if (decision === 'withdrawn') {
         const withdraw = `withdraw${kind.type}Review`;
         await check(withdraw, undefined, id,
-          () => client[withdraw]({ id, proposal_id, data: { actor: reviewer, ...owner('declared_by') } }));
+          () => client[withdraw]({ id, proposal_id, data: { actor: reviewer, ...owner(kind.owner) } }));
       } else {
         const decide = `decide${kind.type}Review`;
         await check(decide, undefined, `${id} ${decision}`, () => client[decide]({

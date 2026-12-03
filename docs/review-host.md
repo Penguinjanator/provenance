@@ -378,14 +378,14 @@ of the graph; provenance-boc5.6 removed the old Wiki.
 The pin in [`tools/review-assets.json`](../tools/review-assets.json) identifies:
 
 - Source repository: `quality-sh/provenance-web`.
-- Merged commit: `b904eeeea8d7f2169a0ab73152d1b20886a8a68b` (PR 149, after PRs 138 and 142).
-- Validated author commit: `b904eeeea8d7f2169a0ab73152d1b20886a8a68b`.
-- Successful [Review assets run 46088425383](https://github.com/quality-sh/provenance-web/actions/runs/46088425383).
+- Merged commit: `3a7d5f069d74acd099b12831b511624b4dd7384e` (PR 165, after PRs 138, 142, and 149).
+- Validated author commit: `3a7d5f069d74acd099b12831b511624b4dd7384e`.
+- Successful [Review assets run 47077266282](https://github.com/quality-sh/provenance-web/actions/runs/47077266282).
 - Archive: `provenance-review.tar.gz`.
-- Public [archive download](https://github.com/quality-sh/provenance/releases/download/renderer-b904eeeea8d7/provenance-review.tar.gz).
-- SHA-256: `37370de4e68ef18593f1890ae01501b2309597c9edb77c43b3d4642310b23a34`.
-- Archive size: 2,798,664 bytes.
-- Page JavaScript bundle size: 689,295 bytes.
+- Public [archive download](https://github.com/quality-sh/provenance/releases/download/renderer-3a7d5f069d74/provenance-review.tar.gz).
+- SHA-256: `ec3637c092f4e376c25bf5c9e58e4f3dfcc49c4fa2b2efb928df09d8bfa93234`.
+- Archive size: 2,798,662 bytes.
+- Page JavaScript bundle size: 689,287 bytes.
 
 The upstream entry is `src/browser/main.tsx`; `vite.review.config.ts` builds
 `dist-review`. `scripts/package-review.mjs` archives that directory with stable
@@ -393,8 +393,8 @@ metadata and emits a checksum sidecar. The archive includes `review.js`,
 `review.css`, local fonts under `assets/`, the empty `index.html`,
 `build-info.json`, and `licenses/provenance.txt`. Its renderer contains the
 generated Effect client, but it does not contain a configured application. See the merged
-[browser contract](https://github.com/quality-sh/provenance-web/blob/b904eeeea8d7f2169a0ab73152d1b20886a8a68b/src/browser/main.tsx)
-and [data-layer contract](https://github.com/quality-sh/provenance-web/blob/b904eeeea8d7f2169a0ab73152d1b20886a8a68b/docs/review-data-layer.md).
+[browser contract](https://github.com/quality-sh/provenance-web/blob/3a7d5f069d74acd099b12831b511624b4dd7384e/src/browser/main.tsx)
+and [data-layer contract](https://github.com/quality-sh/provenance-web/blob/3a7d5f069d74acd099b12831b511624b4dd7384e/docs/review-data-layer.md).
 
 After the build dependencies are ready, prepare the application and build:
 
@@ -442,7 +442,10 @@ starts a Discussion, replies, reads the Discussions and the Messages, and
 resolves the Discussion. It accepts the second, rejects the third with
 feedback, and withdraws the pending review of the fourth. Each decision
 and withdrawal sends the request body that the page sends: the reviewer actor
-object, and `declared_by` when the record has it. After each write, the check
+object, and the owner of the record in `declared_by` when the record has one.
+As on the page, the owner is the `declared_by` field of a Requirement, a Rule, or a Source, and
+the `made_by` field of a Resolution. A Topic or a Question has no owner. The
+Resolution of each write has an owner. After each write, the check
 reads the record and all pages of its history. For each Requirement of the
 document, the check reads all pages of the Requirement document, the
 Requirement, and all pages of its history. It also reads all pages of the
