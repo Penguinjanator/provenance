@@ -68,6 +68,10 @@ async fn a_read_gives_state_file_in_use_while_a_holder_keeps_a_record_file() {
         })
     );
     assert_ne!(read.is_error, Some(true), "{read:?}");
-    let read = read.structured_content.unwrap_or(Value::Null).to_string();
-    assert_eq!(read.matches("Second text.").count(), 1, "{read}");
+    let read = read.structured_content.unwrap_or(Value::Null);
+    assert_eq!(
+        read["data"]["items"].as_array().map(Vec::len),
+        Some(2),
+        "{read}"
+    );
 }

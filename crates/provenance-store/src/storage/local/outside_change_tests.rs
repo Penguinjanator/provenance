@@ -2,6 +2,7 @@
 //! write and before its install completes, as a `git pull` can do while a
 //! reader holds a state file on Windows.
 
+use super::live_entry::key_path;
 use super::marked_write_tests::{live, new_set, on_disk, KEYS};
 use super::LocalStateStorage;
 use crate::publication::with_repository_publication;
@@ -28,7 +29,7 @@ fn the_next_section_entry_refuses_a_file_that_changed_outside_the_write() {
     .unwrap();
     test_probes::disarm("state_file_installed");
     assert!(layout.publication_marker_path().exists());
-    let changed = layout.state_dir().join(KEYS[2]);
+    let changed = key_path(&layout.state_dir(), KEYS[2]);
     std::fs::write(&changed, "pulled").unwrap();
 
     let error = with_repository_publication(&layout, |_| Ok(())).unwrap_err();
@@ -60,7 +61,7 @@ fn the_next_section_entry_refuses_a_file_that_was_removed_outside_the_write() {
     })
     .unwrap();
     test_probes::disarm("state_file_installed");
-    let removed = layout.state_dir().join(KEYS[1]);
+    let removed = key_path(&layout.state_dir(), KEYS[1]);
     std::fs::remove_file(&removed).unwrap();
 
     let error = with_repository_publication(&layout, |_| Ok(())).unwrap_err();

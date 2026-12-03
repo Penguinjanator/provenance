@@ -75,8 +75,8 @@ async fn a_read_gives_state_file_in_use_while_a_holder_keeps_a_record_file() {
     let (status, read) = call(&host, "GET", PARENT, None).await;
     assert_eq!(status, 200, "{read}");
     assert_eq!(
-        read.to_string().matches("Second text.").count(),
-        1,
+        read["data"]["items"].as_array().map(Vec::len),
+        Some(2),
         "{read}"
     );
 }
