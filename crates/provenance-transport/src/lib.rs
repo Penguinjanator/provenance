@@ -56,6 +56,8 @@ mod onboarding;
 #[cfg(feature = "host")]
 pub mod porcelain;
 #[cfg(feature = "host")]
+pub mod refusal;
+#[cfg(feature = "host")]
 pub mod repository;
 #[cfg(feature = "host")]
 mod review_page;
@@ -254,7 +256,7 @@ impl StatementHost {
     }
     /// The reviewer list of the bound repository, when the host access can
     /// read it.
-    pub fn reviewer_ids(&self) -> Option<Vec<String>> {
+    pub fn reviewer_ids(&self) -> Option<provenance_core::Reviewers> {
         self.access.reviewer_ids()
     }
 
