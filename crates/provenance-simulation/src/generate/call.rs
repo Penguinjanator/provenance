@@ -86,7 +86,7 @@ impl Task {
                 "post-thread-message",
                 json!({
                     "scope_id": SCOPE, "parent": first_parent(), "role": "user",
-                    "body": self.body(),
+                    "actor": self.actor(), "body": self.body(),
                 }),
             ),
             Operation::SubmitReview => call(
@@ -102,7 +102,7 @@ impl Task {
                 review(
                     "withdraw-record-review",
                     proposal,
-                    json!({"actor": "reviewer"}),
+                    json!({"actor": {"identity_type": "agent", "id": "reviewer"}}),
                 )
             }),
             Operation::DecideReview { .. } => self.proposal.as_ref().and_then(|proposal| {

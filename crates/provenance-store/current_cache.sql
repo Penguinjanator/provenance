@@ -107,8 +107,8 @@ CREATE INDEX idx_threads_parent_status ON threads(scope_id, parent_type, parent_
 
 CREATE TABLE messages (
     scope_id TEXT NOT NULL, id TEXT NOT NULL, thread_id TEXT NOT NULL,
-    role TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL,
-    payload TEXT NOT NULL, PRIMARY KEY (scope_id, id)
+    role TEXT NOT NULL, actor TEXT NOT NULL, body TEXT NOT NULL,
+    created_at INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (scope_id, id)
 );
 CREATE INDEX idx_messages_thread_order ON messages(scope_id, thread_id, created_at, id);
 
@@ -195,3 +195,14 @@ CREATE TABLE record_identities (
     PRIMARY KEY (scope_id, node_type, id)
 );
 CREATE UNIQUE INDEX idx_record_identities_id ON record_identities(id);
+
+CREATE TABLE record_history_commits (
+    path TEXT NOT NULL, commit_id TEXT NOT NULL, base TEXT,
+    PRIMARY KEY (path, commit_id)
+);
+CREATE TABLE record_history_changes (
+    path TEXT NOT NULL, commit_id TEXT NOT NULL, record_id TEXT NOT NULL,
+    digest TEXT, revision TEXT, fields TEXT, outcomes TEXT,
+    PRIMARY KEY (path, record_id, commit_id)
+);
+CREATE INDEX idx_record_history_changes_commit ON record_history_changes(path, commit_id);

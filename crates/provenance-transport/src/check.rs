@@ -4,6 +4,7 @@
 use crate::coverage::ReportFormat;
 use crate::repository::{initialization_hint, is_not_initialized, RepoContext};
 use camino::{Utf8Path, Utf8PathBuf};
+use provenance_core::protocol::read_failure::UnparsableStateFile;
 use provenance_core::Manifest;
 use provenance_macros::rule;
 use provenance_porcelain::check::{
@@ -12,20 +13,16 @@ use provenance_porcelain::check::{
 use provenance_store::dictionary_reference::{resolve_project_dictionary, DictionaryResolution};
 use provenance_store::layout::ProvenanceLayout;
 use provenance_store::repository::declared_scope;
+use provenance_store::state_check::check_state;
 use provenance_store::state_store::StateStore;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 mod bindings;
 mod gaps;
-mod index;
 mod merge_driver;
-mod references;
-mod scope;
 mod statement_report;
 
 pub use bindings::Options as BindingOptions;
-use index::CheckIndex;
 
 #[derive(Clone)]
 pub struct RepositoryCheckPort {
@@ -89,7 +86,7 @@ impl RepositoryCheckPort {
                 let mut findings = match validation {
                     Ok(()) => Vec::new(),
                     Err(error) if refuses_graph_run(&error) => return Err(error),
-                    Err(error) => vec![Finding::new(format!("{error:#}"))],
+                    Err(error) => vec![error_finding(&error)],
                 };
                 findings.extend(gaps.into_iter().map(|gap| Finding::new(gap.to_string())));
                 Ok(findings)
@@ -98,7 +95,7 @@ impl RepositoryCheckPort {
         let mut findings = match result {
             Ok(findings) => findings,
             Err(error) if refuses_graph_run(&error) => return Err(format!("{error:#}")),
-            Err(error) => vec![Finding::new(format!("{error:#}"))],
+            Err(error) => vec![error_finding(&error)],
         };
         let refusal = if findings.is_empty() {
             Refusal::None
@@ -354,6 +351,19 @@ fn ensure_strict_dictionary_index(
 }
 
 /// An unreadable or uninitialized graph refuses the run instead of giving a finding.
+/// The graph finding of an error. A state file that does not parse gives its
+/// `invalid_state_file` failure as the detail.
+fn error_finding(error: &anyhow::Error) -> Finding {
+    let text = format!("{error:#}");
+    match UnparsableStateFile::find(error.as_ref()) {
+        Some(state) => Finding::with_detail(
+            text,
+            serde_json::to_value(state.failure()).expect("a failure is JSON"),
+        ),
+        None => Finding::new(text),
+    }
+}
+
 fn refuses_graph_run(error: &anyhow::Error) -> bool {
     error.downcast_ref::<std::io::Error>().is_some() || is_not_initialized(error)
 }
@@ -365,48 +375,9 @@ fn validate_locked(
     manifest: &Manifest,
     repository_wide: bool,
 ) -> anyhow::Result<()> {
-    manifest.ensure_has_scopes()?;
-    let manifest_scopes: BTreeSet<_> = manifest
-        .scopes
-        .iter()
-        .map(|scope| scope.id.as_str().to_string())
-        .collect();
-
-    store.validate_canonical_ids_unique(&manifest.scopes)?;
-
-    let scope_directory_findings = if repository_wide {
-        store
-            .list_scope_directories()?
-            .into_iter()
-            .filter(|directory| !manifest_scopes.contains(directory))
-            .map(|directory| format!("scope directory {directory} is absent from manifest"))
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-
-    let mut index = CheckIndex::default();
-    let mut dangling = Vec::new();
-    scope::validate(
-        store,
-        &manifest.scopes,
-        &manifest.disposition_actor_ids,
-        &manifest_scopes,
-        &mut index,
-        &mut dangling,
-    )?;
-
-    anyhow::ensure!(
-        scope_directory_findings.is_empty(),
-        "scope directory finding(s):\n- {}",
-        scope_directory_findings.join("\n- ")
-    );
-    anyhow::ensure!(
-        dangling.is_empty(),
-        "dangling reference(s):\n- {}",
-        dangling.join("\n- ")
-    );
-    Ok(())
+    check_state(store, manifest, repository_wide)?
+        .message()
+        .map_or(Ok(()), |message| Err(anyhow::anyhow!(message)))
 }
 
 #[cfg(test)]

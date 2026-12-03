@@ -47,7 +47,7 @@ pub(super) fn fresh_record(family: ProjectionFamily, scope: &str) -> serde_json:
         }
         "messages" => {
             json!({"scope_id": scope, "id": "message_new",
-            "thread_id": "thread_new", "role": "user", "body": "New", "created_at": 1})
+            "thread_id": "thread_new", "role": "user", "actor": "agent", "body": "New", "created_at": 1})
         }
         "contributions" => {
             json!({"scope_id": scope, "id": "contribution_new",
@@ -111,7 +111,8 @@ pub(super) fn aggregate_layout() -> (tempfile::TempDir, ProvenanceLayout, ScopeI
 
     let mut manifest: provenance_core::Manifest =
         serde_json::from_slice(&std::fs::read(layout.manifest_path()).unwrap()).unwrap();
-    manifest.disposition_actor_ids.push("reviewer".into());
+    manifest.disposition_actor_ids =
+        std::iter::once(provenance_core::DispositionActor::human("reviewer")).collect();
     std::fs::write(
         layout.manifest_path(),
         serde_json::to_vec(&manifest).unwrap(),
@@ -210,7 +211,7 @@ pub(super) fn change_one_record(
             store
                 .withdraw_record_review(
                     serde_json::from_value(json!({
-                        "scope_id":scope, "actor":"reviewer",
+                        "scope_id":scope, "actor":{"identity_type":"agent","id":"reviewer"},
                         "proposal_id":pending.proposal_id, "declared_by":null, "reason":null
                     }))
                     .unwrap(),

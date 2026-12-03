@@ -419,7 +419,7 @@
       "type": "string"
     },
     "actor": {
-      "description": "The actor is optional for a Requirement creation or update, and for a Discussion start or reply. A Requirement creation or update, or a Discussion start, with no actor records the actor `authoring`. Actions: create, update, claim, release, submit, discuss, reply.",
+      "description": "The actor is optional for a Requirement creation or update, and for a Discussion start or reply. A Requirement creation or update, a Discussion start, or a reply with no actor records the actor `authoring`. Actions: create, update, claim, release, submit, discuss, reply.",
       "type": "string"
     },
     "answer": {
@@ -728,7 +728,7 @@
       "description": "Actions: discuss, reply."
     },
     "run_dir": {
-      "description": "The swarm run directory: its extractors, refuters, contributions, and merge output. Actions: swarm_backtrace_land.",
+      "description": "The swarm run directory: the .json files in its extractors, refuters, and contributions directories, and the merge output in merge/merged.json. Actions: swarm_backtrace_land.",
       "type": "string"
     },
     "severity": {
