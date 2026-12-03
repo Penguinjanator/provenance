@@ -352,34 +352,41 @@ fn a_python_string_after_floor_division_holds_no_binding() {
     assert_eq!(places(&report), [], "{report}");
 }
 
-/// The places of a Rule comment above an exported function in a module file
-/// with `extension`.
-fn module_file_places(extension: &str) -> Vec<(u64, String, Option<String>)> {
+/// Scans a Rule comment above an exported function `run` in a module file
+/// with `extension`, and checks that the comment binds on line 1 and names
+/// `run`.
+fn assert_module_file_binds(extension: &str) {
     let source = "// @provenance rule: rule_module\nexport function run() {}\n";
     let report = scan(&format!("tools/run.{extension}"), source);
-    places(&report)
+
+    assert_eq!(places(&report), [place(1, "rule_module", None)], "{report}");
+    assert_eq!(
+        item_names(&report),
+        [named("rule_module", "run")],
+        "{report}"
+    );
 }
 
 #[test]
 #[verifies("rule_prov_annot_014", examples)]
 fn a_rule_comment_in_an_mjs_file_binds() {
-    assert_eq!(module_file_places("mjs"), [place(1, "rule_module", None)]);
+    assert_module_file_binds("mjs");
 }
 
 #[test]
 #[verifies("rule_prov_annot_014", examples)]
 fn a_rule_comment_in_a_cjs_file_binds() {
-    assert_eq!(module_file_places("cjs"), [place(1, "rule_module", None)]);
+    assert_module_file_binds("cjs");
 }
 
 #[test]
 #[verifies("rule_prov_annot_014", examples)]
 fn a_rule_comment_in_an_mts_file_binds() {
-    assert_eq!(module_file_places("mts"), [place(1, "rule_module", None)]);
+    assert_module_file_binds("mts");
 }
 
 #[test]
 #[verifies("rule_prov_annot_014", examples)]
 fn a_rule_comment_in_a_cts_file_binds() {
-    assert_eq!(module_file_places("cts"), [place(1, "rule_module", None)]);
+    assert_module_file_binds("cts");
 }
