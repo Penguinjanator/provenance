@@ -181,9 +181,10 @@ impl Follower {
         Ok(frames)
     }
 
-    /// Reads current state for one host frame like [`Follower::step`]. When the read fails,
+    /// Reads current state for one host frame with [`Follower::step`]. When the read fails,
     /// it waits until the state files stop changing and reads once more, so a write that is
-    /// only partly done gives no fault.
+    /// only partly done gives no fault. Because the first step has already set the sequence,
+    /// the second read sends a full document as a reset.
     pub async fn settled_step(
         &mut self,
         place: &RepositoryScope,

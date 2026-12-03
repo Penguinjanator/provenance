@@ -104,8 +104,7 @@ fn a_write_caught_half_done_resets_the_review_events_socket_as_recovered() {
     assert_eq!(reset["epoch"], ready["epoch"]);
 }
 
-/// Implementation aid: the Rule of the settled read states the watcher only. A follow stream
-/// reads the files again once they stop changing when its own read catches a write half done.
+#[verifies("rule_review_host_reads_settled_state", examples)]
 #[cfg(target_os = "linux")]
 #[test]
 fn a_follow_read_that_catches_a_write_half_done_gives_no_fault() {
@@ -129,9 +128,7 @@ fn a_follow_read_that_catches_a_write_half_done_gives_no_fault() {
     assert!(frame.to_string().contains("req_follow"), "{frame}");
 }
 
-/// Implementation aid: the Rule of the settled read states the watcher only. A Codex
-/// registration reads the files again once they stop changing when its own read catches a
-/// write half done.
+#[verifies("rule_review_host_reads_settled_state", examples)]
 #[cfg(target_os = "linux")]
 #[test]
 fn a_codex_delivery_read_that_catches_a_write_half_done_gives_no_fault() {
