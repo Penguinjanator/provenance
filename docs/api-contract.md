@@ -246,9 +246,10 @@ state directory does not parse, or when stored records do not agree. The
 refusal has `file`, the path below the state directory, `line`, from 1, and
 `message`, the cause without its location. It can also have the optional
 member `hint`, the step that corrects the state. When the reader of the file
-has a correction of its own, `hint` is that correction. Else `hint` gives the
-two procedures that give a state that reads, each with what it removes. A
-file that is not in the state directory has no `hint`.
+has a correction of its own, `hint` is that correction. Else `hint` first
+tells the person to correct the line that `file` and `line` name and to do
+the operation again, and then gives the two procedures that give a state
+that reads, each with what it removes. A file that is not in the state directory has no `hint`.
 
 A document read whose catch-up fails returns 409 with
 `document_catch_up_failed`. The document read does not answer from the
@@ -263,6 +264,31 @@ that corrects it, as `invalid_state_file` gives it. The client reads the
 document again after a temporary cause, such as a cache close that did not
 finish in time. It corrects a cause in the record files first. The client
 reads these fields and does not parse the text.
+
+A read with no stored revision returns 409 with `no_projection`. Its
+members `file`, `line`, `message` and `hint` have the meaning that they have
+in `document_catch_up_failed`, and each of them is optional:
+
+- When the catch-up of the read failed, the refusal gives the cause as
+  `document_catch_up_failed` gives it. A state line that does not parse
+  gives `file`, `line`, `message` and `hint`, the correction of that line.
+  A cause with no file, such as a `depends_on` cycle, gives only `message`,
+  which names the records. Such a refusal does not name
+  `provenance materialize`, because that command refuses with the same cause.
+- When the read database file does not exist, `message` is the error of the
+  database, and `hint` is `` run `provenance materialize` ``, which builds
+  the file.
+- When the read database file exists and does not open, `message` is the
+  error of the database, and the refusal has no `hint`, because
+  `provenance materialize` refuses with the same error.
+- When the read has no cause, the refusal has only `hint`:
+  `` run `provenance materialize` ``.
+
+`file` is the path below the state directory, as `invalid_state_file` gives
+it. A path in `hint` that the reader of a record file gives is relative to
+the directory of the scope. In `message`, a path below the repository is
+relative to the repository root, and any other absolute path is only its file
+name.
 
 ## 6. Compatibility tuple and gate
 

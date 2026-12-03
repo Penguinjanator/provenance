@@ -158,9 +158,16 @@ The report job opens one issue for each layer and law, with the label
    the replay command and the replay blob.
 2. Replay the case on your computer. Use the blob, because it replays on any
    system and any build:
-   paste the `#[hegel::reproduce_failure("<blob>")]` line from the issue on
-   the random test of the layer, above `fn`, and run the replay command of
-   the issue. The seed repeats the run only on the same build.
+   - For the engine and contract layers, paste the
+     `#[hegel::reproduce_failure("<blob>")]` line from the issue on the
+     random test of the layer, below `#[hegel::test]`. The attribute alone
+     does not compile.
+   - For the CLI layer, the test `random_cases_keep_the_laws_through_the_cli`
+     uses the `Hegel::new` builder. Add `.reproduce_failure("<blob>")` with
+     the blob from the issue to the builder, before `.run()`.
+
+   Then run the replay command of the issue. The seed repeats the run only
+   on the same build.
 3. File a bead for the fault, with the issue as its external reference.
 4. Fix the engine. Do not change the law to make the case pass. If the law
    itself is wrong, that is a decision for the owner.

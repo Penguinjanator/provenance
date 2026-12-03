@@ -135,9 +135,15 @@ impl Fixture {
     /// Reads the etag of Requirement `n`, merges `outside` from a branch, and
     /// then sends an update of the Requirement with the etag of that read.
     /// So the update names an etag that the outside write can have moved.
+    /// An outside write with no public route does not move the base. Then
+    /// the update reads the current etag when it starts, as on the engine.
     fn update_on_moved_etag(&mut self, engine: u8, n: u8, outside: Operation) {
         let read = etag(&self.root(), &requirement_id(n));
-        self.write_outside(outside);
+        if !self.write_outside(outside) {
+            let op = Operation::UpdateRequirement { n, stale: false };
+            self.run(Ran::Alone, vec![(engine, op)]);
+            return;
+        }
         let op = Operation::UpdateRequirement { n, stale: true };
         let mut task = self.task(Some(engine), op);
         if let Ok(etag) = read {
@@ -159,8 +165,9 @@ impl Fixture {
         refused
     }
 
-    /// Runs `op` on a branch from the last merge and merges it back.
-    fn write_outside(&mut self, op: Operation) {
+    /// Runs `op` on a branch from the last merge and merges it back. Tells
+    /// if the write was sent.
+    fn write_outside(&mut self, op: Operation) -> bool {
         let task = self.task(None, op);
         let root = self.root();
         let branch = self.branches.path().join(task.operation.to_string());
@@ -180,10 +187,12 @@ impl Fixture {
         }
         self.base = git(&root, &["rev-parse", "HEAD"]).expect("a commit");
         let _ = git(&root, &["worktree", "remove", "--force", branch_text]);
-        if !outcome.is_empty() {
+        let sent = !outcome.is_empty();
+        if sent {
             self.groups.push((Ran::Outside, outcome));
             self.check_reads();
         }
+        sent
     }
 
     /// The Requirements that a create of the case made.
