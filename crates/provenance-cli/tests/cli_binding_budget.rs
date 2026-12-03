@@ -90,17 +90,21 @@ fn an_import_with_a_long_implementation_symbol_is_refused_and_writes_nothing() {
         &[("--input", seed.to_str().unwrap()), ("--format", "json")],
     );
 
-    // The import command prints the native text of a refusal.
+    // In JSON mode the import prints the failure object on standard error. A
+    // local command gives a store refusal as `operation_failed`, and its
+    // message names the record, the size of its row and the limit.
     assert_eq!(refused.status.code(), Some(1));
     assert_eq!(String::from_utf8_lossy(&refused.stdout), "");
     let stderr = String::from_utf8(refused.stderr).unwrap();
-    let text = stderr
-        .trim_end()
-        .strip_prefix("Error: record `implementation_binding_one` uses ");
+    let failure: serde_json::Value = serde_json::from_str(stderr.trim_end()).expect(&stderr);
+    assert_eq!(failure["error"]["kind"], "operation_failed", "{stderr}");
+    let text = failure["error"]["message"]
+        .as_str()
+        .and_then(|message| message.strip_prefix("record `implementation_binding_one` uses "))
+        .expect(&stderr);
     let (bytes, limit) = text
-        .unwrap()
         .split_once(" bytes; the supported read allows at most ")
-        .unwrap();
+        .expect(&stderr);
     assert!(bytes.parse::<usize>().unwrap() > 70_000, "{stderr}");
     assert_eq!(limit, format!("{BUDGET} bytes"));
     assert_eq!(state_files(repo), before);
