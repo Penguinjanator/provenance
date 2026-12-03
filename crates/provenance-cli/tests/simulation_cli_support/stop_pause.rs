@@ -12,6 +12,10 @@
 //! and a read breaks no oplock. Other systems have no such wait: there, the
 //! syncs of the directories between the marker and the install give the
 //! look its time.
+//!
+//! On Windows the pause holds the write at the point of the prepared marker,
+//! so a stop after the marker on Windows covers only that point and not the
+//! later point where the write moves the live state away.
 
 use std::path::Path;
 
