@@ -237,7 +237,7 @@ fn unopened(
             cause: Some(caught_up),
         }
         .into(),
-        (StampPolicy::AnnotateOnly | StampPolicy::RefuseStale, _) => no_projection(layout, cause),
+        (StampPolicy::AnnotateOnly | StampPolicy::RefuseStale, _) => no_projection(layout, &cause),
         _ => cause,
     }
 }
@@ -369,10 +369,10 @@ pub(super) async fn ensure_current_schema(
 
 /// The refusal of a read whose database did not open with `error`. A
 /// database file that does not exist is [`NoRevisionCause::Absent`].
-fn no_projection(layout: &ProvenanceLayout, error: anyhow::Error) -> anyhow::Error {
+fn no_projection(layout: &ProvenanceLayout, error: &anyhow::Error) -> anyhow::Error {
     let absent = std::fs::symlink_metadata(layout.cache_db_path())
         .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
-    let error = located(layout, once(&error));
+    let error = located(layout, once(error));
     let cause = if absent {
         NoRevisionCause::Absent(error)
     } else {
