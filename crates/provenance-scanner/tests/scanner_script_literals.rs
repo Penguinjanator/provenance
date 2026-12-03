@@ -16,7 +16,7 @@ fn scan(path: &str, source: &str) -> FileScan {
 #[test]
 #[verifies("rule_prov_annot_regex", examples)]
 fn regex_quotes_classes_and_escapes_do_not_hide_annotations() {
-    for extension in ["ts", "js", "tsx", "jsx"] {
+    for extension in ["ts", "js", "tsx", "jsx", "mjs", "cjs", "mts", "cts"] {
         for expression in [
             r"/`/",
             r#"/"`/"#,

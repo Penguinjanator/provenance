@@ -57,22 +57,66 @@ impl Codex {
     /// Puts a `codex` program first on the PATH of a command. It refuses the first
     /// `codex queue` call and runs the real Codex for each other call.
     pub fn refuse_first_queue(&self, command: &mut Command) {
+        let refused = self.home.path().join("refusing-bin").join("refused");
+        self.wrap(
+            command,
+            "refusing-bin",
+            &format!(
+                "if [ \"$1\" = queue ] && mkdir '{}' 2>/dev/null; then\n\
+                 echo 'the fixture refuses this message' >&2\n  exit 1\nfi\n",
+                refused.display()
+            ),
+        );
+    }
+
+    /// Puts a `codex` program first on the PATH of a command. After [`Hold::arm`], the next
+    /// `codex queue` call queues its message and then waits for [`Hold::release`], so the
+    /// review host reads no next frame while the test changes files.
+    pub fn hold_queue(&self, command: &mut Command) -> Hold {
+        let directory = self.home.path().join("holding-bin");
+        let hold = Hold {
+            armed: directory.join("armed"),
+            held: directory.join("held"),
+            release: directory.join("release"),
+        };
+        self.wrap(
+            command,
+            "holding-bin",
+            &format!(
+                "if [ \"$1\" = queue ] && [ -e '{armed}' ]; then\n\
+                 rm '{armed}'\n\
+                 '{{REAL}}' \"$@\"\n\
+                 status=$?\n\
+                 touch '{held}'\n\
+                 i=0\n\
+                 while [ ! -e '{release}' ] && [ $i -lt 6000 ]; do sleep 0.01; i=$((i+1)); done\n\
+                 exit $status\n\
+                 fi\n",
+                armed = hold.armed.display(),
+                held = hold.held.display(),
+                release = hold.release.display(),
+            ),
+        );
+        hold
+    }
+
+    /// Puts a `codex` program into `directory` of the Codex home and first on the PATH of a
+    /// command. The program runs `script`, in which `{REAL}` names the real Codex, and then
+    /// the real Codex.
+    fn wrap(&self, command: &mut Command, directory: &str, script: &str) {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let real = std::env::split_paths(&path)
             .map(|directory| directory.join("codex"))
             .find(|program| program.is_file())
             .expect("codex is on PATH");
-        let bin = self.home.path().join("refusing-bin");
+        let bin = self.home.path().join(directory);
         std::fs::create_dir_all(&bin).unwrap();
         let program = bin.join("codex");
         std::fs::write(
             &program,
             format!(
-                "#!/bin/sh\n\
-                 if [ \"$1\" = queue ] && mkdir '{}' 2>/dev/null; then\n\
-                 echo 'the fixture refuses this message' >&2\n  exit 1\nfi\n\
-                 exec '{}' \"$@\"\n",
-                bin.join("refused").display(),
+                "#!/bin/sh\n{}exec '{}' \"$@\"\n",
+                script.replace("{REAL}", &real.display().to_string()),
                 real.display()
             ),
         )
@@ -291,6 +335,34 @@ fn answer(mut stream: TcpStream, recorded: &Mutex<Vec<Value>>) {
          Connection: close\r\n\r\n{sse}",
         sse.len()
     );
+}
+
+/// The files through which a test holds one `codex queue` call of the review host.
+pub struct Hold {
+    armed: std::path::PathBuf,
+    held: std::path::PathBuf,
+    release: std::path::PathBuf,
+}
+
+impl Hold {
+    /// Makes the next `codex queue` call wait for [`Hold::release`].
+    pub fn arm(&self) {
+        std::fs::write(&self.armed, "").unwrap();
+    }
+
+    /// Waits until a `codex queue` call waits for the release.
+    pub fn wait_until_held(&self) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !self.held.exists() {
+            assert!(Instant::now() < deadline, "no codex queue call was held");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Lets the held `codex queue` call continue.
+    pub fn release(&self) {
+        std::fs::write(&self.release, "").unwrap();
+    }
 }
 
 /// Runs the notify command for one thread through the real CLI.

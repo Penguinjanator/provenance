@@ -6,6 +6,10 @@ The binding does not define the Rule; a Rule may exist before any code is bound
 to it. The scanner reads source files as lines and code tokens, and does not
 parse a syntax tree.
 
+The scanner reads a file by its extension: `.rs` as Rust, `.py` as Python,
+`.js`, `.jsx`, `.mjs`, and `.cjs` as JavaScript, `.ts`, `.tsx`, `.mts`, and
+`.cts` as TypeScript, `.java` as Java, and `.go` as Go. It reads no other file.
+
 Production code never needs Provenance as a dependency. A test dependency is a
 development dependency, so test code can import the helpers below.
 
