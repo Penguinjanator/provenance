@@ -76,9 +76,12 @@ where
     let context = match step {
         RemovalStep::List => format!("list {path}"),
         RemovalStep::Read => format!("read {path}"),
-        RemovalStep::ReadMarker => {
-            format!("read marker {path}: this program cannot read the content of the marker")
-        }
+        RemovalStep::ReadMarker => format!(
+            "read marker {path}: this program cannot read the content of the marker. Do not \
+             remove the marker or a transaction below .provenance/cache, because a transaction \
+             can hold the only copy of the state. Run a command with the program that wrote the \
+             marker: it completes the write and removes the marker. Then send the call again"
+        ),
         RemovalStep::Transaction => format!("remove transaction directory {path}"),
         RemovalStep::Unpublished => format!(
             "remove transaction directory {path} (no marker names this directory, thus the \

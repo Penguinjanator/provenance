@@ -29,6 +29,8 @@ mod install_guard_tests;
 mod live_entry;
 #[cfg(test)]
 mod marked_write_tests;
+#[cfg(test)]
+mod outside_change_tests;
 mod recovery;
 mod section;
 mod transactions;

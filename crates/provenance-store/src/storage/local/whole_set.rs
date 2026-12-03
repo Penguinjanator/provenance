@@ -119,7 +119,7 @@ fn install_after_marker(
         }
         Err((InstallState::FileMoved, _)) => return Ok(()),
     }
-    let installed = in_place::install(live, transaction)
+    let installed = in_place::install(live, hook.kind(), transaction)
         .and_then(|()| hook.state_installed(live))
         .and_then(|()| hook.published(live, transaction))
         .and_then(|()| hook.after_published());

@@ -42,7 +42,10 @@ fn source_edit_recovery_runs_before_import_recovery() {
     assert_eq!(
         format!("{error:#}"),
         format!(
-            "read marker {}: this program cannot read the content of the marker: EOF while \
+            "read marker {}: this program cannot read the content of the marker. Do not remove \
+             the marker or a transaction below .provenance/cache, because a transaction can hold \
+             the only copy of the state. Run a command with the program that wrote the marker: \
+             it completes the write and removes the marker. Then send the call again: EOF while \
              parsing an object at line 1 column 1",
             layout.source_edit_marker_path()
         )

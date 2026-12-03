@@ -195,7 +195,7 @@ fn complete_state(
     marker: &mut SourceEditMarker,
 ) -> anyhow::Result<()> {
     if marker.phase == SourceEditPhase::Installing {
-        install_in_place(layout, transaction)?;
+        install_in_place(layout, TransactionKind::SourceEdit, transaction)?;
         marker.phase = SourceEditPhase::StateInstalled;
         write_source_edit_marker(layout, marker)?;
         crate::test_probes::at("source_edit_state_installed")?;

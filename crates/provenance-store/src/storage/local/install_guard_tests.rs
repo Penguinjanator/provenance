@@ -139,6 +139,35 @@ fn a_whole_set_below_a_linked_state_directory_is_refused_before_its_marker() {
     assert!(!layout.publication_marker_path().exists());
 }
 
+/// A key with a `:` is a key of the port, but on Windows a `:` can start a
+/// drive prefix or the name of a stream. The whole set is refused before it
+/// stages a file, with the key, so the marker never names it. This test is
+/// an implementation aid with no Rule.
+#[test]
+fn a_whole_set_with_a_colon_in_a_key_is_refused_before_its_marker() {
+    let (_temp, layout) = live();
+    let key = "scopes/default/rules/x:y.jsonl";
+    let writes = WriteSet::new(Atomicity::WholeSet)
+        .put(StateKey::new(key).unwrap(), b"new".to_vec())
+        .put(StateKey::new(QUESTIONS).unwrap(), b"new".to_vec());
+
+    let landed = with_repository_publication(&layout, |_| {
+        Ok(LocalStateStorage::new(layout.clone()).publish(writes))
+    })
+    .unwrap();
+
+    let Err(PublishFailure::Refused(error)) = landed else {
+        panic!("the set is refused: {landed:?}");
+    };
+    assert_eq!(
+        format!("{error:#}"),
+        format!("the state key {key} contains `:`, which a file name on Windows cannot contain")
+    );
+    assert_eq!(read(&layout, QUESTIONS).as_deref(), Some("old"));
+    assert!(!layout.publication_marker_path().exists());
+    enter(&layout).unwrap();
+}
+
 /// A link in the state directory that no key of the set names is refused
 /// too, before the marker, with the path of the link.
 #[cfg(any(unix, windows))]
@@ -198,10 +227,10 @@ fn the_install_refuses_a_cache_on_a_different_file_system() {
 /// as a holder with no delete sharing does, but it is not a held file. The
 /// write succeeds after its marker, and a read in the section refuses with
 /// the error of the install, which is not a held-file refusal. The next
-/// section entry with no read-only attribute completes the set.
+/// section entry with no read-only attribute completes the set. This test
+/// is an implementation aid with no Rule.
 #[cfg(windows)]
 #[test]
-#[verifies("rule_held_record_file_refusal_names_the_file", examples)]
 fn a_read_only_record_file_is_not_refused_as_a_held_file() {
     let (_temp, layout) = live();
     let path = layout.state_dir().join(RULES);

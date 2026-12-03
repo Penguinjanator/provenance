@@ -63,7 +63,7 @@ fn recover_marked_publication(
 ) -> anyhow::Result<()> {
     if matches!(marker.phase, PublicationPhase::Installing) {
         let transaction = validated_transaction_dir(layout, &marker.transaction_dir)?;
-        in_place::install(layout, &transaction)?;
+        in_place::install(layout, TransactionKind::Import, &transaction)?;
         write_publication_marker(layout, &transaction, PublicationPhase::Published)?;
     }
     end_marked_write(layout, TransactionKind::Import, &marker.transaction_dir)

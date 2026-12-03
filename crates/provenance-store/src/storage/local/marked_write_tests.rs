@@ -14,14 +14,14 @@ use crate::test_support::directory::utf8;
 use provenance_macros::verifies;
 use std::collections::BTreeMap;
 
-const KEYS: [&str; 3] = [
+pub(super) const KEYS: [&str; 3] = [
     "scopes/a/questions/question.jsonl",
     "scopes/a/rules/rule.jsonl",
     "scopes/a/sources/source.jsonl",
 ];
 
 /// A layout with each key at `old`.
-fn live(temp: &tempfile::TempDir) -> ProvenanceLayout {
+pub(super) fn live(temp: &tempfile::TempDir) -> ProvenanceLayout {
     let layout = ProvenanceLayout::new(utf8(&dunce::canonicalize(temp.path()).unwrap()));
     for key in KEYS {
         let path = layout.state_dir().join(key);
@@ -32,7 +32,7 @@ fn live(temp: &tempfile::TempDir) -> ProvenanceLayout {
 }
 
 /// The whole set that puts `new` in each key.
-fn new_set() -> WriteSet {
+pub(super) fn new_set() -> WriteSet {
     KEYS.iter()
         .fold(WriteSet::new(Atomicity::WholeSet), |set, key| {
             set.put(StateKey::new(*key).unwrap(), b"new".to_vec())
@@ -46,7 +46,7 @@ fn state(bytes: &str) -> BTreeMap<StateKey, Vec<u8>> {
 }
 
 /// The bytes of each key on the disk.
-fn on_disk(layout: &ProvenanceLayout) -> Vec<String> {
+pub(super) fn on_disk(layout: &ProvenanceLayout) -> Vec<String> {
     KEYS.iter()
         .map(|key| std::fs::read_to_string(layout.state_dir().join(key)).unwrap())
         .collect()

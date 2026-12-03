@@ -2,11 +2,13 @@
 //! live state directory.
 //!
 //! The write stages each put as a file in its transaction, with the change
-//! list that names each put and each delete, and syncs them. The marker then
+//! list that names each put and each delete and the digest of each live
+//! file before the write, and syncs them. The marker then
 //! names the transaction. After the marker, the install replaces each live
 //! put with its staged file and removes each delete. The install goes only
 //! forward: the next section entry runs the same install for a write that
-//! stopped after its marker. A replace keeps no other handle on the state
+//! stopped after its marker, and refuses a live file that changed outside
+//! the write in the meantime. A replace keeps no other handle on the state
 //! directory, so a reader that has a state file open with delete sharing
 //! does not stop the write.
 
@@ -16,6 +18,7 @@ use super::durability::{
 use super::live_entry::{
     ensure_one_file_system, ensure_plain_state_tree, held_by_another_process, key_path, live_file,
 };
+use super::transactions::TransactionKind;
 use crate::layout::ProvenanceLayout;
 use crate::storage::{StateKey, WriteSet};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -32,30 +35,43 @@ const STAGED: &str = "staged";
 #[serde(deny_unknown_fields)]
 struct ChangeList {
     puts: Vec<Put>,
-    deletes: Vec<String>,
+    deletes: Vec<Delete>,
 }
 
-/// One put of a change list: the key and the SHA-256 digest of its bytes.
+/// One put of a change list: the key, the SHA-256 digest of its bytes, and
+/// the digest of the live file before the write, or `None` when the key had
+/// no live file.
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Put {
     key: String,
     sha256: [u8; 32],
+    before: Option<[u8; 32]>,
+}
+
+/// One delete of a change list: the key and the digest of the live file
+/// before the write, or `None` when the key had no live file.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Delete {
+    key: String,
+    before: Option<[u8; 32]>,
 }
 
 /// Writes each put of `writes` below the staged directory of `transaction`
 /// and then the change list, and syncs them. When it returns, the
 /// transaction holds all data that the install needs. It first refuses a set
 /// that an install cannot complete for a cause that the write can see before
-/// its marker: a cache on a different file system, a link or a special entry
-/// in the state directory, or a part of the path of a key that is not a
-/// directory.
+/// its marker: a key with a `:`, a cache on a different file system, a link
+/// or a special entry in the state directory, or a part of the path of a key
+/// that is not a directory.
 pub fn stage(
     live: &ProvenanceLayout,
     transaction: &Utf8Path,
     writes: &WriteSet,
 ) -> anyhow::Result<()> {
     ensure_installable(live, transaction, writes)?;
+    let state = live.state_dir();
     let staged = transaction.join(STAGED);
     std::fs::create_dir(&staged)
         .map_err(|error| crate::refusal::caused(error, format!("make directory {staged}")))?;
@@ -67,16 +83,24 @@ pub fn stage(
         puts: writes
             .puts()
             .iter()
-            .map(|(key, bytes)| Put {
-                key: key.as_str().to_owned(),
-                sha256: Sha256::digest(bytes).into(),
+            .map(|(key, bytes)| {
+                Ok(Put {
+                    key: key.as_str().to_owned(),
+                    sha256: Sha256::digest(bytes).into(),
+                    before: live_digest(&live_file(&state, key.as_str())?)?,
+                })
             })
-            .collect(),
+            .collect::<anyhow::Result<_>>()?,
         deletes: writes
             .deletes()
             .iter()
-            .map(|key| key.as_str().to_owned())
-            .collect(),
+            .map(|key| {
+                Ok(Delete {
+                    key: key.as_str().to_owned(),
+                    before: live_digest(&live_file(&state, key.as_str())?)?,
+                })
+            })
+            .collect::<anyhow::Result<_>>()?,
     };
     write_synced_file(&transaction.join(CHANGES), &serde_json::to_vec(&changes)?)
 }
@@ -86,7 +110,11 @@ pub fn stage(
 /// live key. A put whose staged file is gone is installed only when its live
 /// file has the digest of the change list, because an install moves the
 /// staged file. Thus the call completes a write that an earlier call did in
-/// part, and refuses a transaction that lost a staged file.
+/// part, and refuses a transaction that lost a staged file. A live file of
+/// a change that is not installed must have the digest that the change list
+/// records from before the write: a file that changed outside the write, as
+/// a `git pull` can change it, is refused with a [`StateFileChanged`], and
+/// the call does not write over it.
 ///
 /// The call checks each put and each delete before it changes a file, so a
 /// refusal changes no file. A replace is a rename of one file onto one
@@ -94,26 +122,37 @@ pub fn stage(
 /// `std::fs` handle has, does not make it fail. No step follows a link in
 /// the path of a live key.
 #[rule("rule_write_passes_while_a_record_file_is_held")]
-pub fn install(live: &ProvenanceLayout, transaction: &Utf8Path) -> anyhow::Result<()> {
+pub fn install(
+    live: &ProvenanceLayout,
+    kind: TransactionKind,
+    transaction: &Utf8Path,
+) -> anyhow::Result<()> {
     let changes = read_change_list(transaction)?;
     let state = live.state_dir();
     let staged = transaction.join(STAGED);
+    let marker = kind.marker(live);
+    let unchanged = |target: &Utf8Path, before, after| {
+        require_unchanged(target, before, after, &staged, &marker)
+    };
     let mut replaces = Vec::new();
     for put in &changes.puts {
         let target = live_file(&state, &put.key)?;
         match staged_file(&staged, &put.key)? {
             Some(source) => {
                 require_digest(&source, put, "staged file")?;
+                unchanged(&target, put.before, Some(put.sha256))?;
                 replaces.push((put, source, target));
             }
             None => require_installed(&staged, &target, put)?,
         }
     }
-    let removals = changes
-        .deletes
-        .iter()
-        .map(|key| Ok((key, live_file(&state, key)?)))
-        .collect::<anyhow::Result<Vec<_>>>()?;
+    let mut removals = Vec::new();
+    for delete in &changes.deletes {
+        let target = live_file(&state, &delete.key)?;
+        if unchanged(&target, delete.before, None)?.is_some() {
+            removals.push((&delete.key, target));
+        }
+    }
     for (put, source, target) in replaces {
         install_staged_file(&source, &target)
             .map_err(|error| in_use(live, &target, &put.key, error))?;
@@ -123,6 +162,59 @@ pub fn install(live: &ProvenanceLayout, transaction: &Utf8Path) -> anyhow::Resul
         remove_synced_file(&target).map_err(|error| in_use(live, &target, key, error))?;
     }
     crate::test_probes::at("state_installed")
+}
+
+/// The digest of the live file `target` of a change that is not installed,
+/// or `None` when no file is there. The digest must be `before`, the digest
+/// that the change list records from before the write, or `after`, the
+/// digest of the change. Any other file changed outside the write after its
+/// marker, so the call refuses it with a [`StateFileChanged`] and the
+/// install does not write over it.
+#[rule("rule_recovery_keeps_a_state_file_changed_outside_the_write")]
+fn require_unchanged(
+    target: &Utf8Path,
+    before: Option<[u8; 32]>,
+    after: Option<[u8; 32]>,
+    staged: &Utf8Path,
+    marker: &Utf8Path,
+) -> anyhow::Result<Option<[u8; 32]>> {
+    let current = live_digest(target)?;
+    if current != before && current != after {
+        return Err(StateFileChanged {
+            path: target.to_owned(),
+            staged: staged.to_owned(),
+            marker: marker.to_owned(),
+        }
+        .into());
+    }
+    Ok(current)
+}
+
+/// The SHA-256 digest of the live file at `path`, or `None` when no file is
+/// there. A failure gives the path.
+fn live_digest(path: &Utf8Path) -> anyhow::Result<Option<[u8; 32]>> {
+    match std::fs::read(crate::long_path::extended(path)?) {
+        Ok(bytes) => Ok(Some(Sha256::digest(&bytes).into())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(crate::refusal::caused(error, format!("read {path}"))),
+    }
+}
+
+/// A live state file that changed outside a write after its marker: its
+/// bytes are not the bytes before the write and not the bytes of the write.
+/// The install keeps the file and stops, so that the change of the person
+/// is not lost.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "state file {path} changed outside the pending write, so the store did not write over it. \
+     The files of the write that are not installed are below {staged}. Make {path} have the \
+     content that you want, and then remove {marker}: the next command removes the rest of the \
+     write"
+)]
+pub struct StateFileChanged {
+    path: Utf8PathBuf,
+    staged: Utf8PathBuf,
+    marker: Utf8PathBuf,
 }
 
 /// Refuses `put` when the file at `path` does not have its digest, with the
@@ -211,10 +303,8 @@ fn read_change_list(transaction: &Utf8Path) -> anyhow::Result<ChangeList> {
     let changes: ChangeList = serde_json::from_slice(&bytes)
         .map_err(|error| crate::refusal::caused(error, format!("read {path}")))?;
     let puts = changes.puts.iter().map(|put| &put.key);
-    for key in puts.chain(&changes.deletes) {
-        // A `:` can start a drive prefix on Windows, and a join with a
-        // prefix leaves the state directory.
-        let valid = StateKey::new(key.as_str()).is_ok() && !key.contains(':');
+    for key in puts.chain(changes.deletes.iter().map(|delete| &delete.key)) {
+        let valid = StateKey::new(key.as_str()).is_ok() && ensure_file_name_key(key).is_ok();
         crate::write_error::ensure!(
             Fault,
             valid,
@@ -224,8 +314,20 @@ fn read_change_list(transaction: &Utf8Path) -> anyhow::Result<ChangeList> {
     Ok(changes)
 }
 
+/// Refuses a state key with a `:`. On Windows a `:` can start a drive prefix,
+/// and a join with a prefix leaves the state directory, or the name of a
+/// stream of a file.
+fn ensure_file_name_key(key: &str) -> anyhow::Result<()> {
+    crate::write_error::ensure!(
+        Fault,
+        !key.contains(':'),
+        "the state key {key} contains `:`, which a file name on Windows cannot contain"
+    );
+    Ok(())
+}
+
 /// Refuses `writes` when the install of a key that it changes cannot
-/// complete: the transaction and the state directory are on two file
+/// complete: a key has a `:`, the transaction and the state directory are on two file
 /// systems, the state directory holds a link or a special entry, a part of
 /// the path of the key is not a directory, or the live entry of the key is
 /// not a regular file.
@@ -235,6 +337,9 @@ fn ensure_installable(
     transaction: &Utf8Path,
     writes: &WriteSet,
 ) -> anyhow::Result<()> {
+    for key in writes.puts().keys().chain(writes.deletes()) {
+        ensure_file_name_key(key.as_str())?;
+    }
     let state = live.state_dir();
     ensure_one_file_system(transaction, &state)?;
     ensure_plain_state_tree(&state)?;

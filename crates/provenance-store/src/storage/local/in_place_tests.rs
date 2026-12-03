@@ -30,7 +30,8 @@ pub(super) fn live() -> (tempfile::TempDir, ProvenanceLayout) {
 
 /// A transaction as a write leaves it when it stops after its marker: the
 /// staged puts that `staged` names, the change list, in which each put has
-/// the digest of `new`, and the marker.
+/// the digest of `new` and each change the digest of its live file now, and
+/// the marker.
 pub(super) fn stopped_write(
     layout: &ProvenanceLayout,
     puts: &[&str],
@@ -45,9 +46,18 @@ pub(super) fn stopped_write(
     }
     std::fs::create_dir_all(&transaction).unwrap();
     let digest: [u8; 32] = sha2::Sha256::digest(b"new").into();
+    let before = |key: &&str| {
+        std::fs::read(layout.state_dir().join(key))
+            .ok()
+            .map(|bytes| <[u8; 32]>::from(sha2::Sha256::digest(bytes)))
+    };
     let puts: Vec<_> = puts
         .iter()
-        .map(|key| serde_json::json!({ "key": key, "sha256": digest }))
+        .map(|key| serde_json::json!({ "key": key, "sha256": digest, "before": before(key) }))
+        .collect();
+    let deletes: Vec<_> = deletes
+        .iter()
+        .map(|key| serde_json::json!({ "key": key, "before": before(key) }))
         .collect();
     std::fs::write(
         transaction.join("changes.json"),
@@ -153,7 +163,11 @@ fn the_section_entry_refuses_a_marker_that_it_cannot_read() {
 
         assert!(
             error.starts_with(&format!(
-                "read marker {marker}: this program cannot read the content of the marker"
+                "read marker {marker}: this program cannot read the content of the marker. Do \
+                 not remove the marker or a transaction below .provenance/cache, because a \
+                 transaction can hold the only copy of the state. Run a command with the program \
+                 that wrote the marker: it completes the write and removes the marker. Then send \
+                 the call again"
             )),
             "{error}"
         );
