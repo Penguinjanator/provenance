@@ -19,7 +19,7 @@ removed from storage. The host's existing origin, repository, scope, and file-ac
 checks remain in effect.
 The renderer owns the generated Effect client and its reads and writes.
 
-The renderer pin uses the successful main build from web PR 149 and SDK 0.4.0.
+The renderer pin uses the successful main build from web PR 165 and SDK 0.4.0.
 The composer checks the archive SHA-256, source commit, and clean build state
 before it creates the output.
 

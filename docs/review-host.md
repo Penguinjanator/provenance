@@ -378,7 +378,7 @@ of the graph; provenance-boc5.6 removed the old Wiki.
 The pin in [`tools/review-assets.json`](../tools/review-assets.json) identifies:
 
 - Source repository: `quality-sh/provenance-web`.
-- Merged commit: `3a7d5f069d74acd099b12831b511624b4dd7384e` (PR 165, after PRs 138, 142, and 149).
+- Merged commit: `3a7d5f069d74acd099b12831b511624b4dd7384e` (PR 165).
 - Validated author commit: `3a7d5f069d74acd099b12831b511624b4dd7384e`.
 - Successful [Review assets run 47077266282](https://github.com/quality-sh/provenance-web/actions/runs/47077266282).
 - Archive: `provenance-review.tar.gz`.
@@ -440,26 +440,25 @@ each record type that the page reviews (Requirement, Rule, Resolution, Source,
 Topic, and Question), the check also makes four records. On the first, it
 starts a Discussion, replies, reads the Discussions and the Messages, and
 resolves the Discussion. It accepts the second, rejects the third with
-feedback, and withdraws the pending review of the fourth. Each decision
-and withdrawal sends the request body that the page sends: the reviewer actor
+feedback, and withdraws the pending review of the fourth. Each decision and
+withdrawal sends the request body that the page sends: the reviewer actor
 object, and the owner of the record in `declared_by` when the record has one.
-As on the page, the owner is the `declared_by` field of a Requirement, a Rule, or a Source, and
-the `made_by` field of a Resolution. A Topic or a Question has no owner. The
-Resolution of each write has an owner. After each write, the check
-reads the record and all pages of its history. For each Requirement of the
-document, the check reads all pages of the Requirement document, the
+As on the page, the owner is the `declared_by` field of a Requirement, a Rule,
+or a Source, and the `made_by` field of a Resolution. A Topic or a Question
+has no owner. The Resolution of each write has an owner. After each write, the
+check reads the record and all pages of its history. For each Requirement of
+the document, the check reads all pages of the Requirement document, the
 Requirement, and all pages of its history. It also reads all pages of the
 Requirement list, of a Requirement search, and of the Message list, and each
 Message. It reads the document of a missing root and checks that failure
-response too. It finds each validator from
-the renderer client method of the operation, not from a file name. A refused
-field names the operation, the page, the record id, and the field path. A
-missing field shows as the path of that field. A refused response without a
-field error also fails the check. A request that the host refuses fails the
-check with the status and the refusal body. This check does not run the
-document model of the renderer, so it does not show that the page reads each
-document correctly.
-CI runs this check on each built CLI.
+response too. It finds each validator from the renderer client method of the
+operation, not from a file name. A refused field names the operation, the
+page, the record id, and the field path. A missing field shows as the path of
+that field. A refused response without a field error also fails the check. A
+request that the host refuses fails the check with the status and the refusal
+body. This check does not run the document model of the renderer, so it does
+not show that the page reads each document correctly. CI runs this check on
+each built CLI.
 
 The separate raw renderer check is
 `cargo test -p provenance-cli --test review_bundle -- --ignored`.
