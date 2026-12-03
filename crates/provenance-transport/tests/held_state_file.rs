@@ -42,12 +42,11 @@ async fn a_read_gives_state_file_in_use_while_a_holder_keeps_a_record_file() {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_SHARE_READ: u32 = 0x1;
     let repo = Repository::new("The shared graph is readable.");
-    let opened = provenance_store::repository::Repository::open(repo.dir.path(), "default")
-        .unwrap();
-    let host = StatementHost::with_access(Arc::new(
-        LocalRepository::bind(opened, "selected").unwrap(),
-    ))
-    .with_credential(Arc::new(OpenCredential));
+    let opened =
+        provenance_store::repository::Repository::open(repo.dir.path(), "default").unwrap();
+    let host =
+        StatementHost::with_access(Arc::new(LocalRepository::bind(opened, "selected").unwrap()))
+            .with_credential(Arc::new(OpenCredential));
     discuss(&host, "First text.").await;
     let threads = repo.layout.state_dir().join("scopes/default/threads");
     let shard = std::fs::read_dir(&threads)

@@ -1,7 +1,8 @@
 //! A write of records while a different process has a record file open,
 //! as an editor, a virus scanner or a second command can have it. On Linux
 //! and macOS a rename always replaces an open file, so the held-file tests
-//! can fail only on Windows.
+//! can fail only on Windows, and they run only there.
+#![cfg(windows)]
 
 use crate::bounded_process;
 use bounded_process::Bounded;
@@ -92,7 +93,6 @@ fn a_new_discussion_passes_while_a_reader_has_the_discussion_files_open() {
 }
 
 /// The standard error of a command that exits 1.
-#[cfg(windows)]
 fn refused(repo: &Path, words: &[&str]) -> String {
     let output = bounded_process::provenance()
         .current_dir(repo)
@@ -112,7 +112,6 @@ fn refused(repo: &Path, words: &[&str]) -> String {
 /// repository, and the text of a command that opens the repository for its
 /// call names the same file. When the holder closes the file, the next read
 /// completes the write and shows the message one time.
-#[cfg(windows)]
 #[test]
 #[verifies("rule_held_record_file_refusal_names_the_file", examples)]
 fn a_read_names_the_state_file_that_a_holder_with_no_delete_sharing_keeps() {

@@ -179,7 +179,9 @@ fn the_section_entry_refuses_a_marker_that_it_cannot_read() {
 
 /// A reader keeps the live file open with the sharing of `std::fs`, which
 /// lets other handles delete the file. The install moves the staged file
-/// from the cache onto it.
+/// from the cache onto it. On Linux and macOS a rename always replaces an
+/// open file, so the test can fail only on Windows.
+#[cfg(windows)]
 #[test]
 #[verifies("rule_write_passes_while_a_record_file_is_held", examples)]
 fn the_install_replaces_a_live_file_that_a_reader_holds() {
@@ -199,10 +201,10 @@ fn the_install_replaces_a_live_file_that_a_reader_holds() {
 /// handles only read. The install cannot replace the file, so the
 /// section entry answers `state_file_in_use` with the file, and the marker
 /// stays. When the reader closes the file, the next entry completes the
-/// write.
+/// write. This test is an implementation aid with no Rule: the Rule is
+/// about the answer of each interface.
 #[cfg(windows)]
 #[test]
-#[verifies("rule_held_record_file_refusal_names_the_file", examples)]
 fn a_file_that_a_reader_holds_with_no_delete_sharing_is_refused_by_name() {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_SHARE_READ: u32 = 0x1;
@@ -224,6 +226,39 @@ fn a_file_that_a_reader_holds_with_no_delete_sharing_is_refused_by_name() {
     );
     assert_eq!(error.status(), 503);
     assert!(layout.publication_marker_path().exists());
+    enter(&layout).unwrap();
+    assert_eq!(read(&layout, RULES).as_deref(), Some("new"));
+}
+
+/// A scanner keeps the staged file of a stopped write open with a share
+/// mode that lets other handles only read. The install cannot move that
+/// file, so the section entry answers `state_file_in_use` with the staged
+/// file, not with the live file that nobody holds. This test is an
+/// implementation aid with no Rule.
+#[cfg(windows)]
+#[test]
+fn a_staged_file_that_a_scanner_holds_is_refused_by_its_own_name() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x1;
+    let (_temp, layout) = live();
+    let transaction = stopped_write(&layout, &[RULES], &[RULES], &[]);
+    let scanner = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(transaction.join("staged").join(RULES))
+        .unwrap();
+
+    let entered = enter(&layout);
+    drop(scanner);
+
+    let error = crate::write_error::WriteError(entered.unwrap_err());
+    assert_eq!(
+        serde_json::to_value(&error).unwrap(),
+        serde_json::json!({
+            "kind": "state_file_in_use",
+            "file": format!(".provenance/cache/import-transactions/stopped/staged/{RULES}")
+        })
+    );
     enter(&layout).unwrap();
     assert_eq!(read(&layout, RULES).as_deref(), Some("new"));
 }

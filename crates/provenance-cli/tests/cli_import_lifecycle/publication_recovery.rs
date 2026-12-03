@@ -89,7 +89,8 @@ fn the_next_command_refuses_a_state_file_that_changed_outside_a_stopped_write() 
         .unwrap();
     let key = format!("scopes/default/sources/{shard}");
     let live = sources.join(&shard);
-    let digest = |bytes: &[u8]| -> [u8; 32] { <sha2::Sha256 as sha2::Digest>::digest(bytes).into() };
+    let digest =
+        |bytes: &[u8]| -> [u8; 32] { <sha2::Sha256 as sha2::Digest>::digest(bytes).into() };
     let transaction = repo.join(".provenance/cache/import-transactions/interrupted");
     std::fs::create_dir_all(transaction.join("staged/scopes/default/sources")).unwrap();
     std::fs::write(transaction.join("staged").join(&key), "staged\n").unwrap();

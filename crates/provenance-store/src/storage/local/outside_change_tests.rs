@@ -35,7 +35,10 @@ fn the_next_section_entry_refuses_a_file_that_changed_outside_the_write() {
 
     let error = format!("{error:#}");
     let marker = layout.publication_marker_path();
-    assert!(error.contains(&format!("state file {changed} changed")), "{error}");
+    assert!(
+        error.contains(&format!("state file {changed} changed")),
+        "{error}"
+    );
     assert!(error.contains(&format!("remove {marker}")), "{error}");
     assert_eq!(on_disk(&layout), ["new", "old", "pulled"]);
     assert!(marker.exists());
@@ -63,7 +66,10 @@ fn the_next_section_entry_refuses_a_file_that_was_removed_outside_the_write() {
     let error = with_repository_publication(&layout, |_| Ok(())).unwrap_err();
 
     let error = format!("{error:#}");
-    assert!(error.contains(&format!("state file {removed} changed")), "{error}");
+    assert!(
+        error.contains(&format!("state file {removed} changed")),
+        "{error}"
+    );
     assert!(!removed.exists());
     assert_eq!(
         std::fs::read_to_string(layout.state_dir().join(KEYS[2])).unwrap(),
