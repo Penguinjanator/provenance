@@ -66,7 +66,7 @@ fn wait_for_exit(running: &mut Running) {
 fn a_write_that_hangs_after_its_temporary_file_reaches_its_limit() {
     let root = tempfile::tempdir().expect("a temporary directory");
     let layout = ProvenanceLayout::new(root.path().to_str().expect("a UTF-8 path"));
-    let watch = Watch::new(&layout);
+    let mut watch = Watch::new(&layout, Point::First);
     renamed_temporary(&layout);
     let mut running = Running::with_limit(hung(), Duration::ZERO);
     assert!(
@@ -82,7 +82,7 @@ fn a_write_that_hangs_after_its_temporary_file_reaches_its_limit() {
 fn an_exited_write_whose_temporary_file_only_the_events_name_reaches_its_point() {
     let root = tempfile::tempdir().expect("a temporary directory");
     let layout = ProvenanceLayout::new(root.path().to_str().expect("a UTF-8 path"));
-    let watch = Watch::new(&layout);
+    let mut watch = Watch::new(&layout, Point::First);
     renamed_temporary(&layout);
     let mut running = Running::start(shell("exit 0", "exit 0"));
     wait_for_exit(&mut running);
@@ -92,7 +92,7 @@ fn an_exited_write_whose_temporary_file_only_the_events_name_reaches_its_point()
         matches!(&reached, Some(Made::Temporary(path)) if *path == expected),
         "the events did not give the temporary file of the write"
     );
-    let _ = running.kill("exited write");
+    let _ = running.kill("exited write", || ());
     take_l0_breaks();
 }
 
@@ -100,7 +100,7 @@ fn an_exited_write_whose_temporary_file_only_the_events_name_reaches_its_point()
 fn a_write_that_exits_with_no_answer_after_its_point_is_no_landing() {
     let root = tempfile::tempdir().expect("a temporary directory");
     let layout = ProvenanceLayout::new(root.path().to_str().expect("a UTF-8 path"));
-    let watch = Watch::new(&layout);
+    let mut watch = Watch::new(&layout, Point::First);
     // The temporary file stays, so the first look sees the point while the
     // write runs; the write then exits with no answer before the kill.
     let temporary = layout.cache_dir().as_std_path().join(TEMPORARY);
@@ -120,7 +120,7 @@ fn a_write_that_exits_with_no_answer_after_its_point_is_no_landing() {
     );
     wait_for_exit(&mut running);
     take_l0_breaks();
-    let ended = end(running, "write with no answer");
+    let ended = end(running, watch, "write with no answer");
     assert!(
         matches!(ended, End::Exited(_)),
         "a write that exited with no answer did not give Exited"
@@ -150,4 +150,54 @@ fn only_a_sigkill_status_counts_as_a_kill() {
     child.kill().expect("the test kills the process");
     let killed = child.wait().expect("the test waits for the process");
     assert!(may_be_killed(killed), "a SIGKILL was not counted as a kill");
+}
+
+/// A write of two keys or more, with the steps of the store in a shell: it
+/// makes its transaction, writes the marker, renames the live state into the
+/// transaction, and installs the staged state, which has the file `new`.
+/// The pause holds the rename for as long as the test waits, so the write
+/// still runs a half second after the watch gave the second point, and the
+/// kill stops it before the install. Without the pause, the shell installs
+/// its state and exits in that half second.
+#[cfg(windows)]
+#[test]
+fn a_paused_write_stops_after_the_marker_and_before_the_install() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let layout = ProvenanceLayout::new(root.path().to_str().expect("a UTF-8 path"));
+    let state = layout.state_dir().into_std_path_buf();
+    let staged = root.path().join("staged");
+    std::fs::create_dir_all(&state).expect("the test makes the live state");
+    std::fs::create_dir_all(&staged).expect("the test makes the staged state");
+    std::fs::write(staged.join("new"), b"new").expect("the test writes the new state");
+    let transaction = layout.import_transactions_dir().join("write");
+    let marker = layout.publication_marker_path();
+    let script = format!(
+        "mkdir {transaction} && echo {{}}> {marker} && move {state} {backup} && move {staged} {state}",
+        backup = transaction.join("backup-state"),
+        state = state.display(),
+        staged = staged.display(),
+    );
+    let mut watch = Watch::new(&layout, Point::Second);
+    let mut running = Running::start(shell("exit 1", &script));
+    let reached = watch.reach(&mut running, Point::Second);
+    assert!(
+        matches!(reached, Some(Made::Transaction(_))),
+        "the watch did not give the transaction of the write"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(running.runs(), "the pause did not hold the write");
+    assert!(
+        !state.join("new").exists(),
+        "the write installed its state while the pause held it"
+    );
+    let ended = end(running, watch, "paused write");
+    assert!(
+        matches!(ended, End::Killed),
+        "the kill did not stop the write"
+    );
+    assert!(
+        !state.join("new").exists(),
+        "the write installed its state after the kill"
+    );
+    take_l0_breaks();
 }

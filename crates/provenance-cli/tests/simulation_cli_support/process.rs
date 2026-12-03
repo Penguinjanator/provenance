@@ -127,12 +127,15 @@ impl Running {
         Ok(self.collect(status, what))
     }
 
-    /// Kills the process and gives its output, and tells if the process
-    /// exited before the kill. A killed process ends, so this wait needs no
-    /// deadline.
-    pub fn kill(mut self, what: &str) -> (Output, bool) {
+    /// Kills the process, runs `killed`, and gives its output, and tells if
+    /// the process exited before the kill. A killed process ends, so this
+    /// wait needs no deadline. `killed` runs before the wait: on Windows, a
+    /// process that waits for an oplock of the test ends only when the test
+    /// lets the oplock go.
+    pub fn kill(mut self, what: &str, killed: impl FnOnce()) -> (Output, bool) {
         let ended = self.ended();
         let _ = self.child.kill();
+        killed();
         let status = self.child.wait().expect("a killed process ends");
         let exited = ended || !may_be_killed(status);
         (self.collect(status, what), exited)

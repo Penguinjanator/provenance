@@ -18,7 +18,9 @@
 //! these entries, the phase of the marker and the live state tell where the
 //! stop landed. The exit status tells if the kill stopped the write: a write
 //! that exited before the kill with no answer is a fault of the product, so
-//! its case breaks L0.
+//! its case breaks L0. On Windows, a pause holds a write of two keys or more
+//! at the rename of its live state, so that a stop after the marker lands
+//! before the install (`stop_pause.rs`).
 
 use super::{answer, answered, done, effect, layer, note_no_answer, parse, request, Running};
 use crate::fixture::state_entries;
@@ -219,9 +221,11 @@ pub fn run_stopped(
     let what = format!("write {}", request.path);
     let before = state_entries(root);
     let files_before = files(layout.state_dir().as_std_path());
-    let watch = Watch::new(layout);
+    let point = Point::of(at);
+    let mut watch = Watch::new(layout, point);
     let mut running = Running::start(request.spawn(root));
-    let Some(made) = watch.reach(&mut running, Point::of(at)) else {
+    let Some(made) = watch.reach(&mut running, point) else {
+        drop(watch);
         let output = match running.wait(&what) {
             Ok(output) => output,
             Err(text) => return (Some(done(task, Err(text), false)), Stop::Limit),
@@ -230,7 +234,7 @@ pub fn run_stopped(
         let result = answer(&output).and_then(|data| effect(task, &request, &data));
         return (Some(done(task, result, false)), Stop::Ended);
     };
-    match end(running, &what) {
+    match end(running, watch, &what) {
         End::Answered(output) => {
             let result = if output.stdout.is_empty() {
                 answer(&output)
@@ -277,12 +281,13 @@ pub enum End {
     Killed,
 }
 
-/// Kills the write `running` that reached the point of its stop, and tells
-/// how it ended. The exit status decides, not the time when the test saw
-/// the point: a write can exit after the test saw its point and before the
-/// kill.
-pub fn end(running: Running, what: &str) -> End {
-    let (output, exited) = running.kill(what);
+/// Kills the write `running` that reached the point of its stop, drops its
+/// watch `watch`, and tells how it ended. The exit status decides, not the
+/// time when the test saw the point: a write can exit after the test saw its
+/// point and before the kill. The watch drops after the kill, so a write
+/// that waits for the pause ends.
+pub fn end(running: Running, watch: Watch<'_>, what: &str) -> End {
+    let (output, exited) = running.kill(what, || drop(watch));
     if answered(&output) {
         End::Answered(output)
     } else if exited {
