@@ -60,8 +60,8 @@ A loose idea arrives. This is one session's work. Do **not** also resolve questi
 
 1. Create (or select) the anchor requirement, in the order that "Invocation" gives.
 2. Ask the person, one question at a time, to surface:
-   - **Appetite** (Shape Up): how much time is this worth? Recorded up front, re-checked
-     as requirements accumulate.
+   - **Appetite** (Shape Up): how much time is this worth? Re-checked as requirements
+     accumulate.
    - **First questions**: each minted with a `resolution_method` (see below), sized to
      one agent session, ordered by `depends_on` where order matters.
 3. Handoff.
