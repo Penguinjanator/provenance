@@ -93,6 +93,7 @@
 {"scope_id":"default","id":"thread_resolution_res_wiki_collision_identity_chips","parent":{"node_type":"resolution","node_id":"res_wiki_collision_identity_chips"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_resolution_res_wiki_homepage_search_domain_traceability","parent":{"node_type":"resolution","node_id":"res_wiki_homepage_search_domain_traceability"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_resolution_res_wiki_publication_fails_closed","parent":{"node_type":"resolution","node_id":"res_wiki_publication_fails_closed"},"status":"active","created_at":1}
+{"scope_id":"default","id":"thread_rule_rule_active_rule_reports_missing_implementation","parent":{"node_type":"rule","node_id":"rule_active_rule_reports_missing_implementation"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_additional_rule_defaults_to_sibling_placement","parent":{"node_type":"rule","node_id":"rule_additional_rule_defaults_to_sibling_placement"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_archived_rule_is_terminal","parent":{"node_type":"rule","node_id":"rule_archived_rule_is_terminal"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_archived_rule_requires_commit","parent":{"node_type":"rule","node_id":"rule_archived_rule_requires_commit"},"status":"active","created_at":1}
@@ -111,14 +112,17 @@
 {"scope_id":"default","id":"thread_rule_rule_disposition_write_gate","parent":{"node_type":"rule","node_id":"rule_disposition_write_gate"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_evidence_flags_each_cut_list","parent":{"node_type":"rule","node_id":"rule_evidence_flags_each_cut_list"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_existing_field_click_edits_in_place","parent":{"node_type":"rule","node_id":"rule_existing_field_click_edits_in_place"},"status":"active","created_at":1}
+{"scope_id":"default","id":"thread_rule_rule_guarded_reads_use_guard_repository","parent":{"node_type":"rule","node_id":"rule_guarded_reads_use_guard_repository"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_host_slot_queue_bound","parent":{"node_type":"rule","node_id":"rule_host_slot_queue_bound"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_host_slot_refusal_kind","parent":{"node_type":"rule","node_id":"rule_host_slot_refusal_kind"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_impact_reports_a_cut_scan","parent":{"node_type":"rule","node_id":"rule_impact_reports_a_cut_scan"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_init_production_binding_comment","parent":{"node_type":"rule","node_id":"rule_init_production_binding_comment"},"status":"active","created_at":1}
+{"scope_id":"default","id":"thread_rule_rule_invalid_update_refusal_gives_reason","parent":{"node_type":"rule","node_id":"rule_invalid_update_refusal_gives_reason"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_kernel_crates_build_for_wasm","parent":{"node_type":"rule","node_id":"rule_kernel_crates_build_for_wasm"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_porcelain_output_reports_bounds","parent":{"node_type":"rule","node_id":"rule_porcelain_output_reports_bounds"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_positive_evidence","parent":{"node_type":"rule","node_id":"rule_positive_evidence"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_proposal_effective_state","parent":{"node_type":"rule","node_id":"rule_proposal_effective_state"},"status":"active","created_at":1}
+{"scope_id":"default","id":"thread_rule_rule_prov_annot_015","parent":{"node_type":"rule","node_id":"rule_prov_annot_015"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_query_answers_stop_at_the_limit","parent":{"node_type":"rule","node_id":"rule_query_answers_stop_at_the_limit"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_record_save_writes_no_record_copy","parent":{"node_type":"rule","node_id":"rule_record_save_writes_no_record_copy"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_record_update_allows_attachment_change","parent":{"node_type":"rule","node_id":"rule_record_update_allows_attachment_change"},"status":"active","created_at":1}
@@ -130,6 +134,7 @@
 {"scope_id":"default","id":"thread_rule_rule_review_writes_change_only_record_files","parent":{"node_type":"rule","node_id":"rule_review_writes_change_only_record_files"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_scan_cut_is_deterministic","parent":{"node_type":"rule","node_id":"rule_scan_cut_is_deterministic"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_sdk_local_connection_requires_endpoint","parent":{"node_type":"rule","node_id":"rule_sdk_local_connection_requires_endpoint"},"status":"active","created_at":1}
+{"scope_id":"default","id":"thread_rule_rule_search_readable_lifecycle","parent":{"node_type":"rule","node_id":"rule_search_readable_lifecycle"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_source_change_requires_human_reapproval","parent":{"node_type":"rule","node_id":"rule_source_change_requires_human_reapproval"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_source_replacement_requires_dependent_revision","parent":{"node_type":"rule","node_id":"rule_source_replacement_requires_dependent_revision"},"status":"active","created_at":1}
 {"scope_id":"default","id":"thread_rule_rule_ste_dictionary_agent_acquisition","parent":{"node_type":"rule","node_id":"rule_ste_dictionary_agent_acquisition"},"status":"active","created_at":1}
