@@ -12,8 +12,8 @@ use provenance_macros::verifies;
 
 /// The install fails after the first key, so the write answers success and
 /// its marker stays. A person then writes the third key. The next section
-/// entry refuses with the path of that file and the marker, and the file
-/// keeps the bytes of the person.
+/// entry refuses with the path of that file and the marker, names the two
+/// keys that are not installed, and the file keeps the bytes of the person.
 #[test]
 #[verifies("rule_recovery_keeps_a_state_file_changed_outside_the_write", examples)]
 fn the_next_section_entry_refuses_a_file_that_changed_outside_the_write() {
@@ -41,6 +41,14 @@ fn the_next_section_entry_refuses_a_file_that_changed_outside_the_write() {
         "{error}"
     );
     assert!(error.contains(&format!("remove {marker}")), "{error}");
+    assert!(
+        error.contains(&format!("not installed: {}, {}.", KEYS[1], KEYS[2])),
+        "{error}"
+    );
+    assert!(
+        error.contains("has the only copy of their content"),
+        "{error}"
+    );
     assert_eq!(on_disk(&layout), ["new", "old", "pulled"]);
     assert!(marker.exists());
 }
