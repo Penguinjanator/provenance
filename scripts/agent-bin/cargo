@@ -36,6 +36,14 @@ The watch:
   - At the first error after API_ERROR_LIMIT_SECONDS without a successful
     read, the result is not known.
 
+Native cargo:
+  - Other commands, and all commands outside a Provenance worktree, go to the
+    first cargo on PATH that is not the agent shim (also not a copy of it) and
+    not in a cmdcache/shims directory.
+  - When a wrapper on PATH runs the shim again before native cargo starts, the
+    second shim stops with exit code 2 and names the wrapper. A cargo that
+    native cargo starts (for example from a test) can use the shim again.
+
 Snapshot branches:
   - Each call that pushes writes a record of its branch (with the run id when
     it is known and the push time) in runs.json, the run record file.
@@ -69,6 +77,10 @@ from pathlib import Path
 
 CHECK_JOBS = {"build": "Build", "check": "Check", "clippy": "Clippy", "test": "Test", "package": "Command"}
 WORKFLOW = "agent-cargo.yml"
+# The first line of this docstring. A file that holds it is a copy of this shim.
+SHIM_HEADER = b"Opt-in Cargo entry point for Provenance's remote verification checks."
+# The native cargo that the shim ran. See exec_native_cargo.
+NATIVE_CARGO_MARKER = "PROVENANCE_AGENT_CARGO_NATIVE"
 # Each gh poll uses REST calls from the hourly quota that all sessions of the account share.
 WATCH_INTERVAL_SECONDS = 30
 RUN_SEARCH_SLEEP_SECONDS = 10
@@ -116,16 +128,49 @@ def git(root, *args, env=None):
     return command(["git", *args], cwd=root, env=env)
 
 
+def is_agent_shim(cargo):
+    try:
+        with open(cargo, "rb") as file:
+            return SHIM_HEADER in file.read(512)
+    except OSError:
+        return False
+
+
 def real_cargo():
+    """Find native cargo on PATH, and skip the agent shim and cmdcache shims.
+
+    A cmdcache shim runs the first cargo on PATH again, so it can run the agent
+    shim. A copy of the agent shim has a different path, so the shim compares
+    the header of each file.
+    """
     wrapper = Path(__file__).resolve()
-    paths = [
-        part for part in os.environ.get("PATH", "").split(os.pathsep)
-        if Path(part).resolve() != wrapper.parent and (Path(part) / "cargo").resolve() != wrapper
-    ]
-    found = shutil.which("cargo", path=os.pathsep.join(paths))
-    if found is None:
-        raise RuntimeError("Native cargo is not available outside the agent shim")
-    return found
+    for part in os.environ.get("PATH", "").split(os.pathsep):
+        if not part or Path(part).resolve() == wrapper.parent or Path(part).parts[-2:] == ("cmdcache", "shims"):
+            continue
+        found = shutil.which("cargo", path=part)
+        if found is not None and Path(found).resolve() != wrapper and not is_agent_shim(found):
+            return found
+    raise RuntimeError("Native cargo is not available outside the agent shim")
+
+
+def exec_native_cargo(args):
+    """Run native cargo, and stop a PATH loop that runs the shim again.
+
+    The shim sets NATIVE_CARGO_MARKER and removes CARGO before it runs native
+    cargo. Native cargo sets CARGO for each process that it starts. Thus the
+    marker without CARGO tells that a wrapper ran the shim again before native
+    cargo started.
+    """
+    previous = os.environ.get(NATIVE_CARGO_MARKER)
+    if previous and not os.environ.get("CARGO"):
+        raise RuntimeError(
+            f"{previous} ran the agent shim again before native cargo started; "
+            "put a native cargo before that wrapper on PATH"
+        )
+    native = real_cargo()
+    os.environ[NATIVE_CARGO_MARKER] = native
+    os.environ.pop("CARGO", None)
+    os.execv(native, [native, *args])
 
 
 def provenance_root():
@@ -663,8 +708,7 @@ def main():
     args = sys.argv[1:]
     root = provenance_root()
     if root is None or not args or args[0] not in CHECK_JOBS or os.environ.get("PROVENANCE_CI_LOCAL") == "1":
-        native = real_cargo()
-        os.execv(native, [native, *args])
+        exec_native_cargo(args)
     if args == ["package"]:
         raise RuntimeError("Bare cargo package is not supported remotely; use cargo package --workspace --locked --allow-dirty --registry crates-io")
     artifact = os.environ.get("PROVENANCE_CI_ARTIFACT") == "1"
