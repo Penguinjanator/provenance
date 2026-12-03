@@ -1,5 +1,8 @@
-use super::{file_events::FileEvents, subscribers::Subscribers};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use super::{
+    file_events::{self, FileEvents},
+    subscribers::Subscribers,
+};
+use notify::RecommendedWatcher;
 use provenance_store::{
     cache::ProjectionFamily,
     layout::ProvenanceLayout,
@@ -20,13 +23,7 @@ pub(super) struct Observation {
 impl Observation {
     pub fn new(repository: Repository) -> anyhow::Result<Self> {
         let layout = repository.layout().clone();
-        let (handler, events) = FileEvents::new(layout.clone());
-        let mut watcher = notify::recommended_watcher(handler)?;
-        watcher.watch(
-            layout.provenance_dir().as_std_path(),
-            RecursiveMode::NonRecursive,
-        )?;
-        watcher.watch(layout.state_dir().as_std_path(), RecursiveMode::Recursive)?;
+        let (watcher, events) = file_events::watched(&layout)?;
         Ok(Self {
             repository,
             layout,
@@ -57,14 +54,7 @@ impl Observation {
         let layout = self.layout.clone();
         tokio::task::spawn_blocking(move || {
             if reattach {
-                let mut watcher = watcher.lock().unwrap();
-                let _ = watcher.unwatch(layout.state_dir().as_std_path());
-                let _ = watcher.unwatch(layout.provenance_dir().as_std_path());
-                watcher.watch(
-                    layout.provenance_dir().as_std_path(),
-                    RecursiveMode::NonRecursive,
-                )?;
-                watcher.watch(layout.state_dir().as_std_path(), RecursiveMode::Recursive)?;
+                file_events::reattach(&mut watcher.lock().unwrap(), &layout)?;
             }
             require_regular_file(layout.manifest_path().as_std_path())?;
             require_regular_file(layout.provenance_dir().join("settings.json").as_std_path())?;

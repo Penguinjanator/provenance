@@ -1,4 +1,4 @@
-use notify::Event;
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher as _};
 use provenance_macros::rule;
 use provenance_store::layout::ProvenanceLayout;
 use std::sync::{
@@ -132,6 +132,47 @@ impl FileEvents {
             },
         }
     }
+}
+
+/// Starts a file watcher on the review state of `layout` and returns it with its events.
+pub(super) fn watched(
+    layout: &ProvenanceLayout,
+) -> notify::Result<(RecommendedWatcher, FileEvents)> {
+    let (handler, events) = FileEvents::new(layout.clone());
+    let mut watcher = notify::recommended_watcher(handler)?;
+    attach(&mut watcher, layout)?;
+    Ok((watcher, events))
+}
+
+/// Makes the watches of `layout` again, after a watched directory was replaced.
+pub(super) fn reattach(
+    watcher: &mut RecommendedWatcher,
+    layout: &ProvenanceLayout,
+) -> notify::Result<()> {
+    let _ = watcher.unwatch(layout.state_dir().as_std_path());
+    let _ = watcher.unwatch(layout.provenance_dir().as_std_path());
+    attach(watcher, layout)
+}
+
+/// Watches the state directory and the files directly in the Provenance directory.
+fn attach(watcher: &mut RecommendedWatcher, layout: &ProvenanceLayout) -> notify::Result<()> {
+    watcher.watch(
+        layout.provenance_dir().as_std_path(),
+        RecursiveMode::NonRecursive,
+    )?;
+    watcher.watch(layout.state_dir().as_std_path(), RecursiveMode::Recursive)
+}
+
+/// Waits until the review state of `layout` stops changing, for a reader that has no file
+/// watcher of its own. The wait starts when this call starts. A reader that cannot watch the
+/// files does not wait.
+pub(super) async fn settled(layout: &ProvenanceLayout) {
+    let Ok((_watcher, mut events)) = watched(layout) else {
+        return;
+    };
+    // The reader ends the wait by dropping it, so this stop does not change.
+    let (_stop, mut stopped) = watch::channel(false);
+    events.settle(&mut stopped).await;
 }
 
 fn relevant(event: &Event, layout: &ProvenanceLayout) -> bool {

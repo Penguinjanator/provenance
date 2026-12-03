@@ -15,6 +15,14 @@ use std::{
     },
     time::Duration,
 };
+#[cfg(target_os = "linux")]
+use {
+    crate::codex::{notify, parts, registration, Codex},
+    review_host_support::{
+        follow::create, manifest::HalfWritten, repository_with_actors, scripted_feed::Feed,
+        start_with,
+    },
+};
 
 #[test]
 #[verifies("rule_review_host_reads_settled_state", examples)]
@@ -94,4 +102,78 @@ fn a_write_caught_half_done_resets_the_review_events_socket_as_recovered() {
     assert_eq!(reset["type"], "reset", "{reset}");
     assert_eq!(reset["reason"], "observation-recovered", "{reset}");
     assert_eq!(reset["epoch"], ready["epoch"]);
+}
+
+/// Implementation aid: the Rule of the settled read states the watcher only. A follow stream
+/// reads the files again once they stop changing when its own read catches a write half done.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_follow_read_that_catches_a_write_half_done_gives_no_fault() {
+    let repo = repository();
+    create(repo.path(), "req_follow", "requirement", &[]);
+    let feed = Feed::start(repo.path());
+    feed.send(serde_json::json!({"type":"ready", "epoch":feed.epoch, "sequence":0}));
+    let follow = feed.follow(repo.path());
+    follow.frame();
+    let path = manifest::path(repo.path());
+    let text = std::fs::read_to_string(&path).unwrap();
+
+    let write = HalfWritten::start(&path, &text, 1);
+    feed.send(
+        serde_json::json!({"type":"reset", "epoch":feed.epoch, "sequence":1, "reason":"recovery"}),
+    );
+    write.wait();
+
+    let frame = follow.frame();
+    assert_eq!(frame["type"], "reset", "{frame}");
+    assert!(frame.to_string().contains("req_follow"), "{frame}");
+}
+
+/// Implementation aid: the Rule of the settled read states the watcher only. A Codex
+/// registration reads the files again once they stop changing when its own read catches a
+/// write half done.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_codex_delivery_read_that_catches_a_write_half_done_gives_no_fault() {
+    let repo = repository_with_actors(&["reviewer"]);
+    create(repo.path(), "req_notify", "requirement", &[]);
+    let codex = Codex::start();
+    let thread = codex.thread(repo.path());
+    let mut hold = None;
+    let host = start_with(repo.path(), |command| {
+        command.arg("--no-open");
+        codex.configure(command);
+        hold = Some(codex.hold_queue(command));
+    });
+    let hold = hold.unwrap();
+    registration(&notify(
+        &host,
+        &codex,
+        repo.path(),
+        "req_notify",
+        "codex",
+        &thread,
+    ));
+    let mut socket = Socket::connect(&host);
+    socket.frame();
+    // The delivery waits after the message of the first page write, so the second page write
+    // stays in its queue while the manifest is half written.
+    hold.arm();
+    page_rule(&host, "rule_held", "req_notify");
+    hold.wait_until_held();
+    page_rule(&host, "rule_read_half_done", "req_notify");
+    while !socket.frame().to_string().contains("rule_read_half_done") {}
+    let path = manifest::path(repo.path());
+    let text = std::fs::read_to_string(&path).unwrap();
+
+    // The watcher reads the first part one time. The delivery reads it two times, because it
+    // reads a frame again at once when the first read fails.
+    let write = HalfWritten::start(&path, &text, 3);
+    hold.release();
+    write.wait();
+
+    let queued = codex.wait_for(&thread, 3);
+    let (_, frame) = parts(&queued[2]);
+    assert_ne!(frame["type"], "read-error", "{frame}");
+    assert!(frame.to_string().contains("rule_read_half_done"), "{frame}");
 }
