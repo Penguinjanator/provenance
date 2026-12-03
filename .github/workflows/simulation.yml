@@ -78,7 +78,7 @@ jobs:
       - name: Fetch crates through Socket Firewall
         run: sfw cargo fetch --locked
       - name: Install nextest
-        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: nextest@0.9.143
       - name: Run the simulation
@@ -166,7 +166,7 @@ jobs:
           sfw npm ci --prefix tools/operation-codegen
           node tools/operation-codegen/ensure-generated.mjs
       - name: Install nextest
-        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: nextest@0.9.143
       - name: Run the simulation
