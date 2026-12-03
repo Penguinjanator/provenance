@@ -1,11 +1,11 @@
 {
   "repository": "quality-sh/provenance-web",
-  "commit": "7ed48f07153dd78ae6f4a447a9f9159e20467df0",
-  "authorCommit": "7ed48f07153dd78ae6f4a447a9f9159e20467df0",
-  "run": 42451826159,
-  "artifact": "provenance-review-7ed48f07153dd78ae6f4a447a9f9159e20467df0",
+  "commit": "b904eeeea8d7f2169a0ab73152d1b20886a8a68b",
+  "authorCommit": "b904eeeea8d7f2169a0ab73152d1b20886a8a68b",
+  "run": 46088425383,
+  "artifact": "provenance-review-b904eeeea8d7f2169a0ab73152d1b20886a8a68b",
   "archive": "provenance-review.tar.gz",
-  "url": "https://github.com/quality-sh/provenance/releases/download/renderer-7ed48f07153d/provenance-review.tar.gz",
-  "sha256": "3f4ead7c7ce934b774841ee45e07c6f9f12dcc3e677574c3311c9d52e0474847",
-  "sdkVersion": "0.3.2"
+  "url": "https://github.com/quality-sh/provenance/releases/download/renderer-b904eeeea8d7/provenance-review.tar.gz",
+  "sha256": "37370de4e68ef18593f1890ae01501b2309597c9edb77c43b3d4642310b23a34",
+  "sdkVersion": "0.4.0"
 }
