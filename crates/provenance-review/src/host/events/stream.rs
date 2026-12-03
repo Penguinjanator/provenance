@@ -1,10 +1,14 @@
 //! Current document reconciliation, using the canonical bounded document read.
+use super::file_events;
 use super::frames::Frame;
 use super::output::{Continuity, Document, OutputFrame};
 use crate::RepositoryScope;
 use provenance_core::protocol::{read_failure::ReadFailure, ReadDocumentQuery};
 use provenance_macros::rule;
-use provenance_store::operations::{queries, read_policy::ReadPolicy};
+use provenance_store::{
+    layout::ProvenanceLayout,
+    operations::{queries, read_policy::ReadPolicy},
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -177,6 +181,24 @@ impl Follower {
         Ok(frames)
     }
 
+    /// Reads current state for one host frame with [`Follower::step`]. When the read fails,
+    /// it waits until the state files stop changing and reads once more, so a write that is
+    /// only partly done gives no fault. Because the first step has already set the sequence,
+    /// the second read sends a full document as a reset.
+    pub async fn settled_step(
+        &mut self,
+        place: &RepositoryScope,
+        root: &str,
+        limit: usize,
+        frame: &Frame,
+    ) -> anyhow::Result<Vec<OutputFrame>> {
+        let read = self.step(place, root, limit, frame).await;
+        if settle_after(place, read.as_ref().err()).await {
+            return self.step(place, root, limit, frame).await;
+        }
+        read
+    }
+
     /// Reads the first full document at the Ready position. A page write that lands during
     /// the read moves the native sequence or makes a later page refuse; then the read runs
     /// again, at most three times, and after that the document goes out as a reset. A page
@@ -184,6 +206,9 @@ impl Follower {
     /// most three times, because a reset must hold a complete document. When the page changes
     /// during each reset read, the start refuses with `CursorRevisionChanged`. The moved
     /// frames stay queued, so later steps also deliver their records.
+    ///
+    /// When the last read fails for another cause, it runs once more after the state files
+    /// stop changing.
     #[rule("rule_review_notify_consistent_start")]
     pub async fn start(
         &mut self,
@@ -217,6 +242,12 @@ impl Follower {
                 break;
             }
         }
+        if settle_after(place, read.as_ref().err()).await {
+            read = self
+                .baseline
+                .reconcile(place, root, limit, (epoch, sequence), true, None)
+                .await;
+        }
         read
     }
 }
@@ -227,6 +258,20 @@ const RESET_READS: usize = 3;
 /// A page write between two pages of one read makes the later page refuse.
 pub(in crate::host) fn revision_changed(error: &anyhow::Error) -> bool {
     error.downcast_ref::<ReadFailure>() == Some(&ReadFailure::CursorRevisionChanged)
+}
+
+/// Waits until the state files stop changing when a read failed for another cause than a
+/// page write between two pages, and returns whether the read must run again.
+async fn settle_after(place: &RepositoryScope, failure: Option<&anyhow::Error>) -> bool {
+    if failure.is_none_or(revision_changed) {
+        return false;
+    }
+    let root = dunce::canonicalize(&place.root)
+        .ok()
+        .and_then(|root| camino::Utf8PathBuf::from_path_buf(root).ok())
+        .unwrap_or_else(|| place.root.clone());
+    file_events::settled(&ProvenanceLayout::new(root)).await;
+    true
 }
 
 fn record_id(entry: &Value) -> anyhow::Result<String> {
