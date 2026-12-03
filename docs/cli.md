@@ -25,6 +25,22 @@ Repeat `--disposition-actor-id` to permit more than one reviewer. Use
 `--clear-disposition-actors` to remove all reviewers. If the reviewer list is
 empty, `provenance review` permits reads but not review decisions.
 
+Each entry of the manifest field `disposition_actor_ids` names an identity type
+and an ID, in the same form as the actor of a review decision:
+`{"identity_type":"human","id":"reviewer-id"}`. The init command writes a
+`human` entry for each `--disposition-actor-id`, and the flag replaces the
+list. When the list holds an `agent` or `service` entry, init with
+`--disposition-actor-id` is refused and names each such entry; edit the field in
+`.provenance/state/manifest.json` to change it. A review decision is recorded
+only when its actor has the identity type and the ID of one entry; the name of
+the actor has no effect. The author of a review submission, or an actor that
+matches an entry, can withdraw the submission. A submission from a write that
+gives no actor records the actor `authoring` and has no author, so only an
+actor that matches an entry can withdraw it. A withdrawal by each other actor
+gets 403 `access_denied`. An entry in the text form, such as `"reviewer-id"`,
+makes each read and write of the repository fail with `invalid_state_file`,
+and the message gives the object form of the entry.
+
 ## Record commands and the api command
 
 The CLI reads and changes one record with the record ID as the first word.
@@ -293,8 +309,17 @@ over the ours file, which git reads. `--path %P` is the path of the file in the
 repository, which tells the merge the record kind. The command exits non-zero
 when the merge has a conflict or when the merged records fail the write checks;
 git then leaves the path unmerged. The JSON report names each conflicting
-record, its kind (`add_add`, `divergent_edit`, or `delete_modify`), and the
-base, ours, and theirs versions.
+record, its kind (`add_add`, `divergent_edit`, `delete_modify`, or
+`same_review_cycle`), and the base, ours, and theirs versions.
+`same_review_cycle` is a review submission of their side that has the record
+and the review cycle of a review submission of our side. Two branches from one
+base give their submissions of one record the same review cycle, and a read of
+a record with two submissions of one cycle refuses. The written file keeps both
+submissions. If you accept the file as written, the read of the record refuses
+and names each line of each review file to remove: keep one submission and
+remove the lines of the other. Git gives "ours" to the branch that you merge
+into. During a rebase, "ours" is the upstream branch, and the submission of the
+commit that the rebase replays is the submission of their side.
 
 ## MCP server
 
