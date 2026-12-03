@@ -77,3 +77,41 @@ fn the_next_section_entry_refuses_a_file_that_was_removed_outside_the_write() {
         "old"
     );
 }
+
+/// The install fails after the first key, so the write answers success and
+/// its marker stays. A person then changes the first key, which the write
+/// installed. The next section entry refuses with the path of that file and
+/// names the two keys that are not installed, with the staged directory as
+/// the only copy of them.
+#[test]
+#[verifies("rule_recovery_keeps_a_state_file_changed_outside_the_write", examples)]
+fn the_next_section_entry_refuses_an_installed_file_that_changed_outside_the_write() {
+    let temp = tempfile::tempdir().unwrap();
+    let layout = live(&temp);
+    test_probes::arm("state_file_installed", || {
+        anyhow::bail!("injected install failure")
+    });
+    with_repository_publication(&layout, |_| {
+        LocalStateStorage::new(layout.clone()).publish(new_set())?;
+        Ok(())
+    })
+    .unwrap();
+    test_probes::disarm("state_file_installed");
+    let changed = key_path(&layout.state_dir(), KEYS[0]);
+    std::fs::write(&changed, "pulled").unwrap();
+
+    let error = with_repository_publication(&layout, |_| Ok(())).unwrap_err();
+
+    let error = format!("{error:#}");
+    assert!(
+        error.contains(&format!("state file {changed} changed")),
+        "{error}"
+    );
+    assert!(
+        error.contains(&format!("not installed: {}, {}.", KEYS[1], KEYS[2])),
+        "{error}"
+    );
+    assert!(error.contains("the only copy"), "{error}");
+    assert_eq!(on_disk(&layout), ["pulled", "old", "old"]);
+    assert!(layout.publication_marker_path().exists());
+}
