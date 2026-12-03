@@ -118,6 +118,31 @@ fn two_updates_at_once_have_one_winner() {
     report::probe_laws(&layer(), check(&case, &run));
 }
 
+// No Rule: a probe that an update on a moved base whose outside write has
+// no public route is an update on the current etag: the CLI and the engine
+// both accept it, two times on one Requirement.
+#[test]
+#[ignore = "a probe of the nightly simulation"]
+fn an_update_after_an_outside_write_with_no_route_keeps_the_laws() {
+    let moved = |outside| Step::WriteOnMovedBase {
+        engine: 0,
+        op: update(0),
+        outside,
+    };
+    let bind = Operation::BindTwice {
+        first: 0,
+        second: 1,
+    };
+    let steps = vec![moved(bind), moved(Operation::PostMessage)];
+    let case = Case { engines: 2, steps };
+    let run = run_cli(&case);
+    let done: Vec<_> = run.groups.iter().flat_map(|(_, done)| done).collect();
+    assert_eq!(done.len(), 2, "{done:?}");
+    assert!(done.iter().all(|done| done.result.is_ok()), "{done:?}");
+    assert!(run.groups.iter().all(|(way, _)| *way == Ran::Alone));
+    report::probe_laws(&layer(), check(&case, &run));
+}
+
 /// Runs a case with a stop at `at` and checks it: an update, a create on a
 /// branch that git merges back through `provenance merge-jsonl`, and the
 /// write `stopped` that the stop kills. The stop must land at one of
