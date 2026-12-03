@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validators } from './validators.mjs';
+import { requestValidators, validators } from './validators.mjs';
 
 const ref = name => ({ $ref: `#/components/schemas/${name}` });
 const json = schema => ({ content: { 'application/json': { schema } } });
@@ -71,6 +71,11 @@ async function load(document, names) {
   return import(`data:text/javascript;base64,${Buffer.from(files['open.mjs']).toString('base64')}`);
 }
 
+async function loadRequests(document, names) {
+  const files = await requestValidators(document, names, 'closed');
+  return import(`data:text/javascript;base64,${Buffer.from(files['closed.mjs']).toString('base64')}`);
+}
+
 const receipt = () => ({
   data: { id: 'msg_1', version: 2, kind: 'reply', channel: 'web', author: { name: 'Ben' }, labels: { area: 'web' }, changes: [{ field: 'text' }] },
   meta: { next_cursor: null },
@@ -116,10 +121,17 @@ test('a response validator still refuses a missing or wrongly typed field', asyn
   }
 });
 
-// @provenance verification: examples
-// @provenance rule: rule_request_validators_refuse_unknown_fields
 test('a request validator compiled in the same call still refuses an unknown field', async () => {
   const wire = await load(contract(), ['ReplyReceipt', 'ReplyRequest']);
+  assert.equal(wire.ReplyRequest({ text: 'Agreed.', author: { name: 'Ben' } }), true);
+  assert.equal(wire.ReplyRequest({ text: 'Agreed.', added: 1 }), false);
+  assert.equal(wire.ReplyRequest({ text: 'Agreed.', author: { name: 'Ben', added: 1 } }), false);
+});
+
+// @provenance verification: examples
+// @provenance rule: rule_request_validators_refuse_unknown_fields
+test('a request validator refuses an unknown field at the top and in a nested object', async () => {
+  const wire = await loadRequests(contract(), ['ReplyRequest']);
   assert.equal(wire.ReplyRequest({ text: 'Agreed.', author: { name: 'Ben' } }), true);
   assert.equal(wire.ReplyRequest({ text: 'Agreed.', added: 1 }), false);
   assert.equal(wire.ReplyRequest({ text: 'Agreed.', author: { name: 'Ben', added: 1 } }), false);

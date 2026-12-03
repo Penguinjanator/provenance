@@ -21,6 +21,7 @@ fn land(repo: &str, run_dir: &std::path::Path) -> assert_cmd::assert::Assert {
 }
 
 #[test]
+#[verifies("rule_swarm_land_reads_contract_paths", examples)]
 fn swarm_backtrace_land_refuses_merge_output_under_another_name() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo").to_string_lossy().to_string();
@@ -124,10 +125,18 @@ fn swarm_backtrace_land_reads_each_contract_path_and_no_other_file() {
     )
     .unwrap();
 
-    land(&repo, &run_dir)
-        .success()
-        .stdout(predicates::str::contains(r#""contributions": 3"#))
-        .stdout(predicates::str::contains(r#""synthesis_packets": 1"#))
-        .stdout(predicates::str::contains(r#""proposals": 1"#))
-        .stdout(predicates::str::contains(r#""assertions": 1"#));
+    let output = land(&repo, &run_dir).success().get_output().stdout.clone();
+    let landed: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    for (field, count) in [
+        ("contributions", 3),
+        ("synthesis_packets", 1),
+        ("proposals", 1),
+        ("assertions", 1),
+    ] {
+        assert_eq!(
+            landed[field],
+            serde_json::json!(count),
+            "{field} in {landed}"
+        );
+    }
 }
