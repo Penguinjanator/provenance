@@ -22,6 +22,10 @@ const ONE_ROW: [&str; 4] = [
     "projection_validation",
 ];
 
+/// The tables that a history read fills and a build leaves empty: the index
+/// of the record changes of each record file.
+const HISTORY_INDEX: [&str; 2] = ["record_history_changes", "record_history_commits"];
+
 /// Each object of the catalog, then each row of each table, in a fixed
 /// order, and the number of rows of each table.
 async fn everything(layout: &ProvenanceLayout) -> (Vec<String>, Vec<(String, usize)>) {
@@ -93,7 +97,8 @@ fn append(
 fn two_ideation_aggregates(layout: &ProvenanceLayout, scope: &ScopeId) {
     let mut manifest: provenance_core::Manifest =
         serde_json::from_slice(&std::fs::read(layout.manifest_path()).unwrap()).unwrap();
-    manifest.disposition_actor_ids.push("reviewer".into());
+    manifest.disposition_actor_ids =
+        std::iter::once(provenance_core::DispositionActor::human("reviewer")).collect();
     std::fs::write(
         layout.manifest_path(),
         serde_json::to_vec(&manifest).unwrap(),
@@ -223,7 +228,7 @@ fn second_records(store: &StateStore, scope: &ScopeId) {
         store
             .withdraw_record_review(
                 serde_json::from_value(json!({
-                    "scope_id": scope, "actor": "reviewer",
+                    "scope_id": scope, "actor": {"identity_type":"agent","id":"reviewer"},
                     "proposal_id": pending.proposal_id, "declared_by": null, "reason": null
                 }))
                 .unwrap(),
@@ -265,7 +270,11 @@ async fn a_rebuild_leaves_every_table_as_the_first_build_made_it() {
     let (made, counts) = everything(&layout).await;
     let thin: Vec<&(String, usize)> = counts
         .iter()
-        .filter(|(table, rows)| *rows < 2 && !ONE_ROW.contains(&table.as_str()))
+        .filter(|(table, rows)| {
+            *rows < 2
+                && !ONE_ROW.contains(&table.as_str())
+                && !HISTORY_INDEX.contains(&table.as_str())
+        })
         .collect();
     assert_eq!(thin, Vec::<&(String, usize)>::new(), "{counts:?}");
     let (instance, made) = take(made, "projection_instance");
