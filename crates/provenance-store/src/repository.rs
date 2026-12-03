@@ -96,9 +96,7 @@ impl Repository {
     pub fn open(root: impl AsRef<Path>, scope: &str) -> Result<Self, OpenFailure> {
         let root = canonical_root(root.as_ref())?;
         let layout = ProvenanceLayout::new(root.clone());
-        let (manifest, (settings, dictionary)) =
-            with_initialized_graph(&layout, |manifest| Ok((manifest, read_open_files(&layout))))
-                .map_err(gate_failure)?;
+        let (manifest, (settings, dictionary)) = read_in_gate(&layout).map_err(gate_failure)?;
         let scope = declared_scope(&manifest, scope)?.id.clone();
         let settings = settings?;
         let history = Arc::new(crate::state_store::GitHistory::new(root.clone()));
@@ -432,21 +430,25 @@ fn canonical_root(path: &Path) -> Result<Utf8PathBuf, OpenFailure> {
         .map_err(|_| invalid(std::io::Error::other("is not UTF-8")))
 }
 
-/// The settings file and the project dictionary of `layout`, read in the
-/// publication section that the caller holds, so that a write cannot
-/// replace them during the read.
+/// The manifest, the settings file and the project dictionary of `layout`,
+/// read in the publication section of the initialized-graph gate, so that a
+/// write cannot replace the settings file or the dictionary during the read.
 #[rule("rule_open_reads_settings_in_the_section")]
 #[cfg(feature = "host")]
-fn read_open_files(
+fn read_in_gate(
     layout: &ProvenanceLayout,
-) -> (
-    Result<Settings, crate::settings::SettingsError>,
-    Option<crate::dictionary_reference::ProjectDictionary>,
-) {
+) -> anyhow::Result<(
+    Manifest,
     (
-        Settings::load(layout),
-        crate::dictionary_reference::load_project_dictionary(layout),
-    )
+        Result<Settings, crate::settings::SettingsError>,
+        Option<crate::dictionary_reference::ProjectDictionary>,
+    ),
+)> {
+    with_initialized_graph(layout, |manifest| {
+        let settings = Settings::load(layout);
+        let dictionary = crate::dictionary_reference::load_project_dictionary(layout);
+        Ok((manifest, (settings, dictionary)))
+    })
 }
 
 #[cfg(feature = "host")]

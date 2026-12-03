@@ -33,6 +33,7 @@ mod marked_write_tests;
 mod outside_change_tests;
 mod recovery;
 mod section;
+mod state_file_changed;
 mod transactions;
 pub(crate) mod whole_set;
 pub use durability::is_state_temporary_name;

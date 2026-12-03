@@ -18,6 +18,7 @@ use super::durability::{
 use super::live_entry::{
     ensure_one_file_system, ensure_plain_state_tree, held_by_another_process, key_path, live_file,
 };
+use super::state_file_changed::StateFileChanged;
 use super::transactions::TransactionKind;
 use crate::layout::ProvenanceLayout;
 use crate::storage::{StateKey, WriteSet};
@@ -112,9 +113,10 @@ pub fn stage(
 /// staged file. Thus the call completes a write that an earlier call did in
 /// part, and refuses a transaction that lost a staged file. A live file of
 /// a change that is not installed must have the digest that the change list
-/// records from before the write: a file that changed outside the write, as
-/// a `git pull` can change it, is refused with a [`StateFileChanged`], and
-/// the call does not write over it.
+/// records from before the write, and a live file of a put that is
+/// installed must have the digest of the put: a file that changed outside
+/// the write, as a `git pull` can change it, is refused with a
+/// [`StateFileChanged`], and the call does not write over it.
 ///
 /// The call checks each put and each delete before it changes a file, so a
 /// refusal changes no file. A replace is a rename of one file onto one
@@ -129,27 +131,26 @@ pub fn install(
 ) -> anyhow::Result<()> {
     let changes = read_change_list(transaction)?;
     let state = live.state_dir();
-    let staged = transaction.join(STAGED);
-    let marker = kind.marker(live);
-    let unchanged = |target: &Utf8Path, before, after| {
-        require_unchanged(target, before, after, &staged, &marker)
-    };
+    let pending = Pending::of(&changes, &state, transaction, kind.marker(live))?;
     let mut replaces = Vec::new();
     for put in &changes.puts {
         let target = live_file(&state, &put.key)?;
-        match staged_file(&staged, &put.key)? {
+        match staged_file(&pending.staged, &put.key)? {
             Some(source) => {
                 require_digest(&source, put, "staged file")?;
-                unchanged(&target, put.before, Some(put.sha256))?;
+                pending.require_unchanged(&target, put.before, Some(put.sha256))?;
                 replaces.push((source, target));
             }
-            None => require_installed(&staged, &target, put)?,
+            None => pending.require_installed(&target, put)?,
         }
     }
     let mut removals = Vec::new();
     for delete in &changes.deletes {
         let target = live_file(&state, &delete.key)?;
-        if unchanged(&target, delete.before, None)?.is_some() {
+        if pending
+            .require_unchanged(&target, delete.before, None)?
+            .is_some()
+        {
             removals.push(target);
         }
     }
@@ -164,30 +165,98 @@ pub fn install(
     crate::test_probes::at("state_installed")
 }
 
-/// The digest of the live file `target` of a change that is not installed,
-/// or `None` when no file is there. The digest must be `before`, the digest
-/// that the change list records from before the write, or `after`, the
-/// digest of the change. Any other file changed outside the write after its
-/// marker, so the call refuses it with a [`StateFileChanged`] and the
-/// install does not write over it.
-#[rule("rule_recovery_keeps_a_state_file_changed_outside_the_write")]
-fn require_unchanged(
-    target: &Utf8Path,
-    before: Option<[u8; 32]>,
-    after: Option<[u8; 32]>,
-    staged: &Utf8Path,
-    marker: &Utf8Path,
-) -> anyhow::Result<Option<[u8; 32]>> {
-    let current = live_digest(target)?;
-    if current != before && current != after {
-        return Err(StateFileChanged {
-            path: target.to_owned(),
-            staged: staged.to_owned(),
-            marker: marker.to_owned(),
+/// The changes of a write that the install did not do: the puts whose
+/// staged file is in the transaction and the deletes whose live file is
+/// there. A refusal for a live file that changed outside the write names
+/// them, because a removal of the marker drops them.
+struct Pending {
+    staged: Utf8PathBuf,
+    marker: Utf8PathBuf,
+    puts: Vec<String>,
+    deletes: Vec<String>,
+}
+
+impl Pending {
+    /// The changes of `changes` that the install did not do on `state`.
+    fn of(
+        changes: &ChangeList,
+        state: &Utf8Path,
+        transaction: &Utf8Path,
+        marker: Utf8PathBuf,
+    ) -> anyhow::Result<Self> {
+        let staged = transaction.join(STAGED);
+        let mut puts = Vec::new();
+        for put in &changes.puts {
+            if staged_file(&staged, &put.key)?.is_some() {
+                puts.push(put.key.clone());
+            }
         }
-        .into());
+        let mut deletes = Vec::new();
+        for delete in &changes.deletes {
+            if live_digest(&live_file(state, &delete.key)?)?.is_some() {
+                deletes.push(delete.key.clone());
+            }
+        }
+        Ok(Self {
+            staged,
+            marker,
+            puts,
+            deletes,
+        })
     }
-    Ok(current)
+
+    /// The digest of the live file `target` of a change that is not
+    /// installed, or `None` when no file is there. The digest must be
+    /// `before`, the digest that the change list records from before the
+    /// write, or `after`, the digest of the change. Any other file changed
+    /// outside the write after its marker, so the call refuses it with a
+    /// [`StateFileChanged`] and the install does not write over it.
+    #[rule("rule_recovery_keeps_a_state_file_changed_outside_the_write")]
+    fn require_unchanged(
+        &self,
+        target: &Utf8Path,
+        before: Option<[u8; 32]>,
+        after: Option<[u8; 32]>,
+    ) -> anyhow::Result<Option<[u8; 32]>> {
+        let current = live_digest(target)?;
+        if current != before && current != after {
+            return Err(self.changed(target).into());
+        }
+        Ok(current)
+    }
+
+    /// Refuses a put whose staged file is gone when its live file `target`
+    /// does not have the bytes of the put. When the live file has the bytes
+    /// from before the write, the transaction lost the staged file before
+    /// its install. Any other live file is a file that the install moved and
+    /// that changed outside the write, so the call refuses it with a
+    /// [`StateFileChanged`].
+    fn require_installed(&self, target: &Utf8Path, put: &Put) -> anyhow::Result<()> {
+        let current = live_digest(target)?;
+        if current == Some(put.sha256) {
+            return Ok(());
+        }
+        let missing = key_path(&self.staged, &put.key);
+        crate::write_error::ensure!(
+            Fault,
+            current != put.before,
+            "staged file {missing} is missing, and {target} does not have the bytes that the \
+             change list names for {}",
+            put.key
+        );
+        Err(self.changed(target).into())
+    }
+
+    /// The refusal for the live file `target` that changed outside the write.
+    fn changed(&self, target: &Utf8Path) -> StateFileChanged {
+        StateFileChanged {
+            path: target.to_owned(),
+            staged: self.staged.clone(),
+            marker: self.marker.clone(),
+            puts: self.puts.clone(),
+            deletes: self.deletes.clone(),
+        }
+    }
 }
 
 /// The SHA-256 digest of the live file at `path`, or `None` when no file is
@@ -200,23 +269,6 @@ fn live_digest(path: &Utf8Path) -> anyhow::Result<Option<[u8; 32]>> {
     }
 }
 
-/// A live state file that changed outside a write after its marker: its
-/// bytes are not the bytes before the write and not the bytes of the write.
-/// The install keeps the file and stops, so that the change of the person
-/// is not lost.
-#[derive(Debug, thiserror::Error)]
-#[error(
-    "state file {path} changed outside the pending write, so the store did not write over it. \
-     The files of the write that are not installed are below {staged}. Make {path} have the \
-     content that you want, and then remove {marker}: the next command removes the rest of the \
-     write"
-)]
-pub struct StateFileChanged {
-    path: Utf8PathBuf,
-    staged: Utf8PathBuf,
-    marker: Utf8PathBuf,
-}
-
 /// Refuses `put` when the file at `path` does not have its digest, with the
 /// path of the file.
 fn require_digest(path: &Utf8Path, put: &Put, what: &str) -> anyhow::Result<()> {
@@ -226,26 +278,6 @@ fn require_digest(path: &Utf8Path, put: &Put, what: &str) -> anyhow::Result<()> 
         Fault,
         <[u8; 32]>::from(Sha256::digest(&bytes)) == put.sha256,
         "{what} {path} does not have the bytes that the change list names for {}",
-        put.key
-    );
-    Ok(())
-}
-
-/// Refuses a put whose staged file is gone when its live file `target` does
-/// not have the bytes of the put: the transaction lost the staged file
-/// before its install.
-fn require_installed(staged: &Utf8Path, target: &Utf8Path, put: &Put) -> anyhow::Result<()> {
-    let missing = key_path(staged, &put.key);
-    let installed = match std::fs::read(crate::long_path::extended(target)?) {
-        Ok(bytes) => <[u8; 32]>::from(Sha256::digest(&bytes)) == put.sha256,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(error) => return Err(crate::refusal::caused(error, format!("read {target}"))),
-    };
-    crate::write_error::ensure!(
-        Fault,
-        installed,
-        "staged file {missing} is missing, and {target} does not have the bytes that the \
-         change list names for {}",
         put.key
     );
     Ok(())
