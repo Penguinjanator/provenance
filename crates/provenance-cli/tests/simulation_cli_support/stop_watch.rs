@@ -1,6 +1,6 @@
 //! The watch of the disk while a stopped write runs: the transactions, the
-//! marker and the temporary files of one repository, and the file events of
-//! its cache.
+//! marker and the temporary files of one repository, the file events of its
+//! cache, and the pause of the write at the rename of its live state.
 
 use super::{Made, Point, LOOK_INTERVAL};
 use crate::process::Running;
@@ -13,6 +13,10 @@ use std::path::{Path, PathBuf};
 #[path = "stop_events.rs"]
 mod events;
 use events::CacheEvents;
+
+#[path = "stop_pause.rs"]
+mod pause;
+use pause::Pause;
 
 /// The transactions, the marker and the temporary files of one repository,
 /// as the test sees them while its stopped write runs. The write runs alone,
@@ -27,13 +31,18 @@ pub struct Watch<'a> {
     temporary_before: BTreeSet<OsString>,
     /// The file events of the cache.
     events: CacheEvents,
+    /// The pause of the write at the rename of its live state, for a stop
+    /// at the second point on Windows.
+    pause: Option<Pause>,
 }
 
 impl<'a> Watch<'a> {
-    /// Starts the watch of the cache. An earlier stop before a rename leaves
-    /// its temporary file until the next entry to the publication section,
-    /// so a temporary file that is there now is not one of the write.
-    pub fn new(layout: &'a ProvenanceLayout) -> Self {
+    /// Starts the watch of the cache for a stop at `point`. An earlier stop
+    /// before a rename leaves its temporary file until the next entry to the
+    /// publication section, so a temporary file that is there now is not one
+    /// of the write. For the second point, the watch also holds the pause of
+    /// the live state.
+    pub fn new(layout: &'a ProvenanceLayout, point: Point) -> Self {
         let before = names(layout.import_transactions_dir().as_std_path());
         let temporary_before: BTreeSet<_> = state_temporaries(layout)
             .iter()
@@ -45,6 +54,11 @@ impl<'a> Watch<'a> {
             before,
             events: CacheEvents::start(cache.as_std_path(), temporary_before.clone()),
             temporary_before,
+            pause: if point == Point::Second {
+                pause::hold(layout.state_dir().as_std_path())
+            } else {
+                None
+            },
         }
     }
 
@@ -90,8 +104,14 @@ impl<'a> Watch<'a> {
     /// (`LocalSectionLock::acquire_checked`). A write that made a
     /// transaction makes no temporary file of a one-key write. A one-key
     /// write is reached when the test sees its temporary file, at each
-    /// point.
-    pub fn reach(&self, running: &mut Running, point: Point) -> Option<Made> {
+    /// point. The pause stays until the watch drops, so drop the watch
+    /// after the kill and before the wait for the end of the write.
+    /// The watch lets the pause go when the write is a one-key write, so
+    /// that the stop of such a write does not change. It also lets it go
+    /// when the write broke it and the look finds no entry of the write:
+    /// then another operation than the rename of the live state waits, and
+    /// the pause holds no point of the write.
+    pub fn reach(&mut self, running: &mut Running, point: Point) -> Option<Made> {
         let mut made = None;
         loop {
             let runs = running.runs();
@@ -102,6 +122,7 @@ impl<'a> Watch<'a> {
             if ended {
                 self.events.settle();
             }
+            let broke = pause::broke(self.pause.as_ref());
             made = made.or_else(|| {
                 self.new_transaction()
                     .map(|name| {
@@ -110,6 +131,9 @@ impl<'a> Watch<'a> {
                     })
                     .or_else(|| self.new_temporary().map(Made::Temporary))
             });
+            if matches!(made, Some(Made::Temporary(_))) || (broke && made.is_none()) {
+                self.pause = None;
+            }
             let reached = match &made {
                 None => false,
                 Some(Made::Transaction(_)) if point == Point::Second => self.marker(),
