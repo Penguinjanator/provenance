@@ -205,9 +205,8 @@ short-lived link - how would that work?" Starting an anchor is one session's wor
      --format json
    ```
 
-3. **Ask the person only enough to set the scope of the effort.** Surface appetite,
-   no-gos, and the first sharp questions. Re-check appetite when the requirement tree gets
-   bigger than the user's stated appetite.
+3. **Ask the person only enough to set the scope of the effort.** Surface no-gos and
+   the first sharp questions. Do not ask for an appetite or a time budget.
 
 4. **Record no-gos in the anchor description, not silence.** Add one short sentence for
    each thing that the anchor Requirement does not cover. Cite the source of a no-go on
@@ -610,9 +609,8 @@ Before final response:
 
 3. Tell the user what landed, what remains, and the next commands. Do not write a
    handoff, a status note, or next commands into a thread, a Discussion, or a record.
-   The next session finds its place from the open Questions and the Topic claim, and
-   from Beads where the project uses it. Tell them that the
-   open page shows the tree, and give the link of the anchor's parent again (see
+   The next session finds its place from the open Questions and the Topic claim. Tell
+   them that the open page shows the tree, and give the link of the anchor's parent again (see
    "Start every session"). Use artifact names and ids together, never bare ids.
 
 ## Auditing a Rule

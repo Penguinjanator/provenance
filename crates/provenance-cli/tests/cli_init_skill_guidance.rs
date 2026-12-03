@@ -108,9 +108,9 @@ fn global_copy_conflict_guidance_keeps_the_install_mode() {
     assert!(!caller.join(".agents").exists());
 }
 
-/// A session handoff or a status note is not graph content, so no installed
-/// skill tells an agent to write a tagged status body such as `HANDOFF:` into
-/// a thread or a Discussion.
+/// Regression guard for one form only: a `--body "UPPER:` argument, such as
+/// `--body "HANDOFF: ...`, in an installed skill. An implementation aid with no
+/// Rule binding; it does not find a status note written in another form.
 #[test]
 fn installed_skills_write_no_status_note_into_a_thread() {
     let project = tempfile::tempdir().unwrap();
