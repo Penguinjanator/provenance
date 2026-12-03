@@ -430,20 +430,19 @@ fn canonical_root(path: &Path) -> Result<Utf8PathBuf, OpenFailure> {
         .map_err(|_| invalid(std::io::Error::other("is not UTF-8")))
 }
 
+/// The settings file and the project dictionary that an open reads.
+#[cfg(feature = "host")]
+type OpenFiles = (
+    Result<Settings, crate::settings::SettingsError>,
+    Option<crate::dictionary_reference::ProjectDictionary>,
+);
+
 /// The manifest, the settings file and the project dictionary of `layout`,
 /// read in the publication section of the initialized-graph gate, so that a
 /// write cannot replace the settings file or the dictionary during the read.
 #[rule("rule_open_reads_settings_in_the_section")]
 #[cfg(feature = "host")]
-fn read_in_gate(
-    layout: &ProvenanceLayout,
-) -> anyhow::Result<(
-    Manifest,
-    (
-        Result<Settings, crate::settings::SettingsError>,
-        Option<crate::dictionary_reference::ProjectDictionary>,
-    ),
-)> {
+fn read_in_gate(layout: &ProvenanceLayout) -> anyhow::Result<(Manifest, OpenFiles)> {
     with_initialized_graph(layout, |manifest| {
         let settings = Settings::load(layout);
         let dictionary = crate::dictionary_reference::load_project_dictionary(layout);
