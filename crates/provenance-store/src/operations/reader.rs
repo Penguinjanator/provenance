@@ -55,17 +55,17 @@ use std::sync::Mutex;
 /// The future one read runs over its context.
 pub type ReadFuture<'c, R> = Pin<Box<dyn Future<Output = anyhow::Result<R>> + Send + 'c>>;
 
+/// The read database of a repository, relative to the repository root.
+const READ_DATABASE: &str = ".provenance/cache/provenance.db";
+
 /// Why a read refused. A read with no stored revision refuses here under
 /// every freshness policy, and names `provenance materialize` when no cause
 /// with a correction of its own stops the read.
 #[derive(Debug, thiserror::Error)]
 #[rule("rule_no_revision_refuses_and_names_materialize")]
 pub enum ReadRefusal {
-    #[error("no projection revision in {database}{}", no_revision_detail(.cause.as_ref()))]
-    NoProjection {
-        database: Utf8PathBuf,
-        cause: Option<NoRevisionCause>,
-    },
+    #[error("no projection revision in {READ_DATABASE}{}", no_revision_detail(.cause.as_ref()))]
+    NoProjection { cause: Option<NoRevisionCause> },
     #[error("refuse_stale: the projection in {} at serial {serial} (digest {digest}, instance {instance_id}) is behind canonical state; moved: {}. Read under catch_up or run `provenance materialize`.", one_line(.database.as_str()), refuse_stale::describe_moved(.moved))]
     Stale {
         database: Utf8PathBuf,

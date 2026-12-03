@@ -60,10 +60,7 @@ fn a_native_refusal_publishes_its_closed_failure_and_status() {
             500,
         ),
         (
-            read_error(ReadRefusal::NoProjection {
-                database: database(),
-                cause: None,
-            }),
+            read_error(ReadRefusal::NoProjection { cause: None }),
             ReadFailure::NoProjection {
                 location: None,
                 message: None,

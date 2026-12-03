@@ -209,13 +209,7 @@ async fn open_snapshot(
     }
     ReadSnapshot::open(transaction, repository.scope())
         .await?
-        .ok_or_else(|| {
-            ReadRefusal::NoProjection {
-                database: layout.cache_db_path(),
-                cause: None,
-            }
-            .into()
-        })
+        .ok_or_else(|| ReadRefusal::NoProjection { cause: None }.into())
 }
 
 /// The refusal of a read that found no stored revision or whose database did
@@ -240,7 +234,6 @@ fn unopened(
     };
     match (policy, caught_up) {
         (StampPolicy::CatchUpFailed, Some(caught_up)) => ReadRefusal::NoProjection {
-            database: layout.cache_db_path(),
             cause: Some(caught_up),
         }
         .into(),
@@ -377,20 +370,30 @@ pub(super) async fn ensure_current_schema(
 /// The refusal of a read whose database did not open with `error`. A
 /// database file that does not exist is [`NoRevisionCause::Absent`].
 fn no_projection(layout: &ProvenanceLayout, error: anyhow::Error) -> anyhow::Error {
-    let database = layout.cache_db_path();
-    let absent = std::fs::symlink_metadata(&database)
+    let absent = std::fs::symlink_metadata(layout.cache_db_path())
         .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
-    let error = located(layout, error);
+    let error = located(layout, once(&error));
     let cause = if absent {
         NoRevisionCause::Absent(error)
     } else {
         NoRevisionCause::Unopened(error)
     };
-    ReadRefusal::NoProjection {
-        database,
-        cause: Some(cause),
-    }
-    .into()
+    ReadRefusal::NoProjection { cause: Some(cause) }.into()
+}
+
+/// The display chain of `error` with each cause whose text already ends the
+/// chain left out. An error of the database gives the text of its source in
+/// its own text, so that the chain gives that text one time.
+fn once(error: &anyhow::Error) -> anyhow::Error {
+    let text = error.chain().fold(String::new(), |text, cause| {
+        let cause = cause.to_string();
+        match text.as_str() {
+            "" => cause,
+            shown if shown.ends_with(&cause) => text,
+            _ => format!("{text}: {cause}"),
+        }
+    });
+    anyhow::Error::msg(text)
 }
 
 /// `error` with the root of the repository of `layout`, so that its text

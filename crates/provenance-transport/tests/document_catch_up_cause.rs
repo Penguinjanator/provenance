@@ -179,12 +179,12 @@ fn read_policy(repo: &Repository, policy: &str) {
     std::fs::write(&path, settings.to_string()).unwrap();
 }
 
-/// An `annotate_only` read whose read database does not open refuses with
+/// An `annotate_only` read whose read database file is absent refuses with
 /// `no_projection`. The error of the database is the message, and
 /// `provenance materialize`, which builds the database, is the hint.
 #[tokio::test]
 #[verifies("rule_no_revision_refuses_and_names_materialize", examples)]
-async fn a_read_whose_database_does_not_open_gives_its_error_and_materialize() {
+async fn a_read_whose_database_file_is_absent_gives_its_error_and_materialize() {
     let repo = Repository::new("The shared graph is readable.");
     read_policy(&repo, "annotate_only");
     no_stored_revision(&repo);
@@ -197,7 +197,7 @@ async fn a_read_whose_database_does_not_open_gives_its_error_and_materialize() {
     assert_eq!(
         refused,
         no_projection(&json!({
-            "message": format!("error returned from database: {unopened}: {unopened}"),
+            "message": format!("error returned from database: {unopened}"),
             "hint": MATERIALIZE
         }))
     );
@@ -224,7 +224,7 @@ async fn a_read_whose_database_file_is_not_a_database_gives_no_hint() {
     assert_eq!(
         refused,
         no_projection(&json!({
-            "message": format!("error returned from database: {damaged}: {damaged}")
+            "message": format!("error returned from database: {damaged}")
         }))
     );
 }

@@ -274,8 +274,12 @@ in `document_catch_up_failed`, and each of them is optional:
   A cause with no file, such as a `depends_on` cycle, gives only `message`,
   which names the records. Such a refusal does not name
   `provenance materialize`, because that command refuses with the same cause.
-- When the read database did not open, `message` is the error of the
-  database, and `hint` is `` run `provenance materialize` ``.
+- When the read database file does not exist, `message` is the error of the
+  database, and `hint` is `` run `provenance materialize` ``, which builds
+  the file.
+- When the read database file exists and does not open, `message` is the
+  error of the database, and the refusal has no `hint`, because
+  `provenance materialize` refuses with the same error.
 - When the read has no cause, the refusal has only `hint`:
   `` run `provenance materialize` ``.
 

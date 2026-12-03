@@ -66,11 +66,12 @@ pub async fn mcp_refusal(server: &Server, tool: &str, arguments: Value) -> Value
 /// `provenance materialize`, which refuses with the same cause.
 pub fn assert_no_revision_refusal(refusal: &Value, cause: &str) {
     let message = refusal["error"]["message"].as_str().unwrap();
-    let database = message
-        .strip_prefix("no projection revision in ")
-        .and_then(|rest| rest.strip_suffix(&format!(" (catch-up failed: {cause})")))
-        .unwrap_or_else(|| panic!("{message}"));
-    assert!(database.ends_with("provenance.db"), "{message}");
+    assert_eq!(
+        message,
+        format!(
+            "no projection revision in .provenance/cache/provenance.db (catch-up failed: {cause})"
+        )
+    );
     assert_eq!(
         refusal,
         &json!({"error":{"kind":"operation_failed","message":message},"meta":{}})
