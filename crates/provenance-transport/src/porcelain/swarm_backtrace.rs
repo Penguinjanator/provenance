@@ -9,6 +9,7 @@ use provenance_core::{
     packet_qualifies_proposal, validate_optional_confidence_score, AssertionRecord, Contribution,
     DispositionRecord, IdeationRecord, ProposalCard, ScopeId, SynthesisPacket,
 };
+use provenance_macros::rule;
 use provenance_porcelain::swarm_backtrace::{
     SwarmBacktraceLandInput, SwarmBacktraceLandOutput, SwarmBacktraceLandPort,
 };
@@ -58,8 +59,8 @@ fn land(
 ) -> anyhow::Result<SwarmBacktraceLandOutput> {
     anyhow::ensure!(run_dir.is_dir(), "run_dir must be an existing directory");
     let scope_id = context.scope_id()?;
-    let contributions = read_contributions(run_dir)?;
-    let (synthesis_packets, proposals, assertions, dispositions) = read_merge_outputs(run_dir)?;
+    let (contributions, (synthesis_packets, proposals, assertions, dispositions)) =
+        read_run_dir(run_dir)?;
     anyhow::ensure!(
         dispositions.is_empty(),
         "swarm merge output cannot contain dispositions"
@@ -130,6 +131,16 @@ fn land(
     })
 }
 
+/// Reads the records of a swarm directory only from these files: each `.json`
+/// file in `extractors/`, `refuters/` and `contributions/`, and the merge
+/// output in `merge/merged.json`, `merged.json` and `merge.json`. The function
+/// does not read other files. If `merge/` has a `.json` file but no
+/// `merged.json`, the function refuses the swarm directory and names that file.
+#[rule("rule_swarm_land_reads_contract_paths")]
+fn read_run_dir(run_dir: &Utf8Path) -> anyhow::Result<(Vec<Contribution>, MergeRecords)> {
+    Ok((read_contributions(run_dir)?, read_merge_outputs(run_dir)?))
+}
+
 fn read_contributions(run_dir: &Utf8Path) -> anyhow::Result<Vec<Contribution>> {
     let mut contributions = Vec::new();
     for directory in ["extractors", "refuters", "contributions"] {
@@ -155,9 +166,8 @@ fn read_contribution_file(path: &Utf8Path) -> anyhow::Result<Vec<Contribution>> 
     deserialize_landing_value(path, "contribution", value).map(|contribution| vec![contribution])
 }
 
-/// Reads the merge output from its named files only, so that other files in
-/// the run directory, such as scratch copies of single records, do not stop
-/// the landing.
+/// Reads the merge output from `merge/merged.json`, `merged.json` and
+/// `merge.json`, each when it exists.
 ///
 /// A `merge/` directory that holds `.json` files but no `merged.json` is
 /// refused: its merge output has another name and would not land.

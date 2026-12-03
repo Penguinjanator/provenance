@@ -378,14 +378,14 @@ of the graph; provenance-boc5.6 removed the old Wiki.
 The pin in [`tools/review-assets.json`](../tools/review-assets.json) identifies:
 
 - Source repository: `quality-sh/provenance-web`.
-- Merged commit: `7ed48f07153dd78ae6f4a447a9f9159e20467df0` (PR 83).
-- Validated author commit: `7ed48f07153dd78ae6f4a447a9f9159e20467df0`.
-- Successful [Review assets run 42451826159](https://github.com/quality-sh/provenance-web/actions/runs/42451826159).
+- Merged commit: `3a7d5f069d74acd099b12831b511624b4dd7384e` (PR 165).
+- Validated author commit: `3a7d5f069d74acd099b12831b511624b4dd7384e`.
+- Successful [Review assets run 47077266282](https://github.com/quality-sh/provenance-web/actions/runs/47077266282).
 - Archive: `provenance-review.tar.gz`.
-- Public [archive download](https://github.com/quality-sh/provenance/releases/download/renderer-7ed48f07153d/provenance-review.tar.gz).
-- SHA-256: `3f4ead7c7ce934b774841ee45e07c6f9f12dcc3e677574c3311c9d52e0474847`.
-- Archive size: 2,640,686 bytes.
-- Page JavaScript bundle size: 686,492 bytes.
+- Public [archive download](https://github.com/quality-sh/provenance/releases/download/renderer-3a7d5f069d74/provenance-review.tar.gz).
+- SHA-256: `ec3637c092f4e376c25bf5c9e58e4f3dfcc49c4fa2b2efb928df09d8bfa93234`.
+- Archive size: 2,798,662 bytes.
+- Page JavaScript bundle size: 689,287 bytes.
 
 The upstream entry is `src/browser/main.tsx`; `vite.review.config.ts` builds
 `dist-review`. `scripts/package-review.mjs` archives that directory with stable
@@ -393,8 +393,8 @@ metadata and emits a checksum sidecar. The archive includes `review.js`,
 `review.css`, local fonts under `assets/`, the empty `index.html`,
 `build-info.json`, and `licenses/provenance.txt`. Its renderer contains the
 generated Effect client, but it does not contain a configured application. See the merged
-[browser contract](https://github.com/quality-sh/provenance-web/blob/7ed48f07153dd78ae6f4a447a9f9159e20467df0/src/browser/main.tsx)
-and [data-layer contract](https://github.com/quality-sh/provenance-web/blob/7ed48f07153dd78ae6f4a447a9f9159e20467df0/docs/review-data-layer.md).
+[browser contract](https://github.com/quality-sh/provenance-web/blob/3a7d5f069d74acd099b12831b511624b4dd7384e/src/browser/main.tsx)
+and [data-layer contract](https://github.com/quality-sh/provenance-web/blob/3a7d5f069d74acd099b12831b511624b4dd7384e/docs/review-data-layer.md).
 
 After the build dependencies are ready, prepare the application and build:
 
@@ -436,16 +436,29 @@ to check the host responses against the response validators that the renderer
 bundles. The check makes a repository with a root Requirement, a child, and a
 Requirement with two parents. The child has a Rule, a Resolution, and a Topic
 with a Question, so each record type of a document has a real response. For
-each Requirement, the check reads all pages of the Requirement document, the
+each record type that the page reviews (Requirement, Rule, Resolution, Source,
+Topic, and Question), the check also makes four records. On the first, it
+starts a Discussion, replies, reads the Discussions and the Messages, and
+resolves the Discussion. It accepts the second, rejects the third with
+feedback, and withdraws the pending review of the fourth. Each decision and
+withdrawal sends the request body that the page sends: the reviewer actor
+object, and the owner of the record in `declared_by` when the record has one.
+As on the page, the owner is the `declared_by` field of a Requirement, a Rule,
+or a Source, and the `made_by` field of a Resolution. A Topic or a Question
+has no owner. The Resolution of each write has an owner. After each write, the
+check reads the record and all pages of its history. For each Requirement of
+the document, the check reads all pages of the Requirement document, the
 Requirement, and all pages of its history. It also reads all pages of the
-Requirement list and of a Requirement search. It reads the document of a
-missing root and checks that failure response too. It finds each validator from
-the renderer client method of the operation, not from a file name. A refused
-field names the read, the page, the record id, and the field path. A missing
-field shows as the path of that field. A refused response without a field error
-also fails the check. This check does not run the document model of the
-renderer, so it does not show that the page reads each document correctly.
-CI runs this check on each built CLI.
+Requirement list, of a Requirement search, and of the Message list, and each
+Message. It reads the document of a missing root and checks that failure
+response too. It finds each validator from the renderer client method of the
+operation, not from a file name. A refused field names the operation, the
+page, the record id, and the field path. A missing field shows as the path of
+that field. A refused response without a field error also fails the check. A
+request that the host refuses fails the check with the status and the refusal
+body. This check does not run the document model of the renderer, so it does
+not show that the page reads each document correctly. CI runs this check on
+each built CLI.
 
 The separate raw renderer check is
 `cargo test -p provenance-cli --test review_bundle -- --ignored`.

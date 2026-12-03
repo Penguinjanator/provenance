@@ -22,9 +22,9 @@ export interface FixtureHost {
 }
 
 /**
- * Makes a repository with the synthetic STE dictionary in a new directory, writes the seed
- * records, and starts `review` on it. The host stops and the directory goes after `use`
- * completes or fails. The CLI runs from its own path: on Windows, another process can keep a
+ * Makes a repository with the synthetic STE dictionary and the reviewer `reviewer` in a new
+ * directory, writes the seed records, and starts `review` on it. The host stops and the
+ * directory goes after `use` completes or fails. The CLI runs from its own path: on Windows, another process can keep a
  * new copy of an executable open after the host stops, and then the directory cannot go.
  */
 export async function withFixtureHost<T>(
@@ -48,7 +48,10 @@ export async function withFixtureHost<T>(
       PROVENANCE_STE100_ASSET_DIR: steAssets,
       PROVENANCE_STE100_INDEX_DIR: join(work, 'ste-indexes'),
     };
-    execFileSync(binary, ['init', '--path', repository, '--scope', 'default', '--path-prefix', '.'], {
+    // The person `reviewer` can decide reviews, so a check can send the decisions of the page.
+    execFileSync(binary, [
+      'init', '--path', repository, '--scope', 'default', '--path-prefix', '.', '--disposition-actor-id', 'reviewer',
+    ], {
       cwd: work, encoding: 'utf8', timeout: 180_000, env,
     });
     seed({

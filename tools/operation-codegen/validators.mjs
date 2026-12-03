@@ -121,6 +121,9 @@ function openObjects(node) {
   });
 }
 
+// Opens each component that a response can reach, so that response
+// validators accept unknown fields at each depth.
+// @provenance rule: rule_response_validators_accept_unknown_fields
 function responseValidationSchemas(document) {
   const schemas = structuredClone(document.components.schemas);
   for (const name of responseClosure(document)) openObjects(schemas[name]);
@@ -131,7 +134,11 @@ export async function validators(document, names = responseSchemas(document), pr
   return compile(responseValidationSchemas(document), names, prefix);
 }
 
-/** Validators that compile the components as they are, with no opening. */
+/**
+ * Validators that compile the components as they are, with no opening, so
+ * that a request validator refuses unknown fields at each depth.
+ */
+// @provenance rule: rule_request_validators_refuse_unknown_fields
 export async function requestValidators(document, names, prefix) {
   return compile(document.components.schemas, names, prefix);
 }

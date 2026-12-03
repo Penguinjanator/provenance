@@ -1,5 +1,5 @@
-absent AnnotateOnly: refused: no projection revision in <root>/.provenance/cache/provenance.db; run `provenance materialize` (error returned from database: (code: 14) unable to open database file: (code: 14) unable to open database file)
-absent RefuseStale: refused: no projection revision in <root>/.provenance/cache/provenance.db; run `provenance materialize` (error returned from database: (code: 14) unable to open database file: (code: 14) unable to open database file)
+absent AnnotateOnly: refused: no projection revision in .provenance/cache/provenance.db; run `provenance materialize` (error returned from database: (code: 14) unable to open database file)
+absent RefuseStale: refused: no projection revision in .provenance/cache/provenance.db; run `provenance materialize` (error returned from database: (code: 14) unable to open database file)
 absent CatchUp: CatchUp serial 1 found true error None
 catch-up absent: serial 1 rebuilt false committed false units 2 families 0 rows 0 recreated false
 catch-up current: serial 1 rebuilt false committed false units 2 families 0 rows 0 recreated false
@@ -42,8 +42,8 @@ half AnnotateOnly: refused: the projection in <root>/.provenance/cache/provenanc
 half RefuseStale: refused: the projection in <root>/.provenance/cache/provenance.db holds a revision but no family digests, so the cache is incomplete; run `provenance materialize`
 half CatchUp: CatchUp serial 5 found true error None
 catch-up half: serial 5 rebuilt false committed false units 2 families 0 rows 0 recreated false
-no revision AnnotateOnly: refused: no projection revision in <root>/.provenance/cache/provenance.db; run `provenance materialize`
-no revision RefuseStale: refused: no projection revision in <root>/.provenance/cache/provenance.db; run `provenance materialize`
+no revision AnnotateOnly: refused: no projection revision in .provenance/cache/provenance.db; run `provenance materialize`
+no revision RefuseStale: refused: no projection revision in .provenance/cache/provenance.db; run `provenance materialize`
 no revision CatchUp: CatchUp serial 1 found true error None
 catch-up no revision: serial 1 rebuilt true committed true units 0 families 0 rows 3 recreated false
 materialize: Ok("records 3 recreated false")
@@ -57,6 +57,6 @@ refused RefuseStale: refused: refuse_stale: the projection in <root>/.provenance
 refused CatchUp: CatchUpFailed serial 1 found true error Some("rule rule_anchored is refused: a rule needs one requirement")
 catch-up refused: refused: rule rule_anchored is refused: a rule needs one requirement
 materialize refused: Err(rule rule_anchored is refused: a rule needs one requirement)
-refused absent AnnotateOnly: refused: no projection revision in <root>/.provenance/cache/provenance.db; run `provenance materialize` (error returned from database: (code: 14) unable to open database file: (code: 14) unable to open database file)
-refused absent RefuseStale: refused: no projection revision in <root>/.provenance/cache/provenance.db; run `provenance materialize` (error returned from database: (code: 14) unable to open database file: (code: 14) unable to open database file)
-refused absent CatchUp: refused: no projection revision in <root>/.provenance/cache/provenance.db; run `provenance materialize` (catch-up failed: rule rule_anchored is refused: a rule needs one requirement)
+refused absent AnnotateOnly: refused: no projection revision in .provenance/cache/provenance.db; run `provenance materialize` (error returned from database: (code: 14) unable to open database file)
+refused absent RefuseStale: refused: no projection revision in .provenance/cache/provenance.db; run `provenance materialize` (error returned from database: (code: 14) unable to open database file)
+refused absent CatchUp: refused: no projection revision in .provenance/cache/provenance.db (catch-up failed: rule rule_anchored is refused: a rule needs one requirement)

@@ -89,7 +89,16 @@ pub enum WriteFailure {
     AlreadyComplete,
     FileAccessDenied,
     FileUnavailable,
-    RecordTooLarge,
+    /// The write would store a row larger than the budget of its kind, or
+    /// the request is larger than the operation budget, so the write saved
+    /// nothing. `bytes` is the size and `limit` the budget; `record_id` names
+    /// the record when the size is the size of a stored row.
+    RecordTooLarge {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        record_id: Option<String>,
+        bytes: u64,
+        limit: u64,
+    },
     // `InvalidStateFile` has the same wire shape as the read failure of the
     // same name, so it carries no doc comment either.
     InvalidStateFile {
@@ -115,6 +124,17 @@ impl WriteFailure {
         let source = source.into();
         let message = source.to_string();
         SourceFailure::wrap(Self::InvalidUpdate { message }, source)
+    }
+
+    /// A `record_too_large` refusal of `bytes` over `limit`, for the record
+    /// `record_id` when the bytes are the bytes of its stored row.
+    pub(crate) fn record_too_large(record_id: Option<&str>, bytes: usize, limit: usize) -> Self {
+        let wide = |size: usize| u64::try_from(size).unwrap_or(u64::MAX);
+        Self::RecordTooLarge {
+            record_id: record_id.map(str::to_owned),
+            bytes: wide(bytes),
+            limit: wide(limit),
+        }
     }
 
     pub(crate) fn invalid_field(field: &str) -> Self {
@@ -382,6 +402,21 @@ macro_rules! ensure {
     };
 }
 pub(crate) use ensure;
+
+/// The bytes of one write request.
+const REQUEST_BYTES: usize = 1_048_576;
+
+/// Refuses a write request whose serialized form uses more than the
+/// operation budget. `request` names the request in the native text.
+pub(crate) fn ensure_request_size(bytes: usize, request: &str) -> anyhow::Result<()> {
+    if bytes > REQUEST_BYTES {
+        return Err(crate::refusal::refuse!(
+            (WriteFailure::record_too_large(None, bytes, REQUEST_BYTES)),
+            "{request} request exceeds the operation byte budget"
+        ));
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod common_tests {

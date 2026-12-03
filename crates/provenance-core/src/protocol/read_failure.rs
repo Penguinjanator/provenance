@@ -38,8 +38,20 @@ pub enum ReadFailure {
     GitRevisionNotFound,
     #[error("the addressed resource does not exist")]
     ResourceNotFound,
-    #[error("no projection; run provenance materialize")]
-    NoProjection,
+    /// A read with no stored revision. The location, `message` and `hint`
+    /// have the meaning that they have in `document_catch_up_failed`: the
+    /// refusal gives the cause of a failed catch-up as that refusal gives it.
+    /// A read database that did not open gives its error as `message`. With
+    /// no cause, `hint` names the command that builds the read database.
+    #[error("no projection{}", no_projection_detail(location.as_ref(), message.as_deref(), hint.as_deref()))]
+    NoProjection {
+        #[serde(flatten, deserialize_with = "file_and_line")]
+        location: Option<FileLine>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hint: Option<String>,
+    },
     #[error("projection differs from canonical state")]
     Stale {
         serial: i64,
@@ -75,10 +87,29 @@ fn hint_detail(hint: Option<&str>) -> String {
     hint.map_or_else(String::new, |hint| format!("; {hint}"))
 }
 
-/// The hint of a file below `.provenance/state` that does not parse and that
-/// has no correction of its own: the two procedures that give a state that
+/// The part of the `no_projection` display text that gives its cause and its
+/// hint.
+fn no_projection_detail(
+    location: Option<&FileLine>,
+    message: Option<&str>,
+    hint: Option<&str>,
+) -> String {
+    let at = location.map_or_else(String::new, |at| format!("{} line {}: ", at.file, at.line));
+    let message = message.map_or_else(String::new, |message| format!(": {at}{message}"));
+    format!("{message}{}", hint_detail(hint))
+}
+
+/// The step that corrects a read with no stored revision and no cause.
+pub const MATERIALIZE: &str = "run `provenance materialize`";
+
+/// The hint of a state file that does not parse and has no correction of its own.
+///
+/// It names first the correction of the line that the answer names and the
+/// operation to do again, then the two procedures that give a state that
 /// reads, each with what it removes.
-pub const STATE_CORRECTIONS: &str = "To correct this fault, use one of these two procedures. \
+pub const STATE_CORRECTIONS: &str = "To correct this fault, correct the line of the file that \
+    this answer names. Then do the operation again. If you cannot correct that line, use one \
+    of these two procedures. \
     Procedure 1: get .provenance/state from a commit where Provenance can read it. \
     This can remove records and changes that are not in that commit. \
     Procedure 2: remove .provenance/state and then do the command provenance init. \

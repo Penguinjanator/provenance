@@ -81,10 +81,7 @@ pub(super) async fn check(
     freshness::ensure_current_schema(&mut transaction, layout).await?;
     let snapshot = ReadSnapshot::open(transaction, scope)
         .await?
-        .ok_or_else(|| ReadRefusal::NoProjection {
-            database: layout.cache_db_path(),
-            because: String::new(),
-        })?;
+        .ok_or_else(|| ReadRefusal::NoProjection { cause: None })?;
     let stored: BTreeMap<String, String> = snapshot
         .transaction()
         .await
