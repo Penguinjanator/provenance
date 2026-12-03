@@ -72,7 +72,7 @@ pub async fn follow(
                     return Ok(());
                 },
                 result = async {
-                    let frames = match follower.step(place, &input.target, limit, &frame).await {
+                    let frames = match follower.settled_step(place, &input.target, limit, &frame).await {
                         Ok(frames) => frames,
                         Err(error) => {
                             let (epoch, sequence) = follower.position();
