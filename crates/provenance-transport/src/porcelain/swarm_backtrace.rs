@@ -133,9 +133,9 @@ fn land(
 
 /// Reads the records of a swarm directory only from these files: each `.json`
 /// file in `extractors/`, `refuters/` and `contributions/`, and the merge
-/// output in `merge/merged.json`, `merged.json` and `merge.json`. Other files,
-/// such as notes or scratch copies of single records, have no effect on the
-/// landing.
+/// output in `merge/merged.json`, `merged.json` and `merge.json`. The function
+/// does not read other files. If `merge/` has a `.json` file but no
+/// `merged.json`, the function refuses the swarm directory and names that file.
 #[rule("rule_swarm_land_reads_contract_paths")]
 fn read_run_dir(run_dir: &Utf8Path) -> anyhow::Result<(Vec<Contribution>, MergeRecords)> {
     Ok((read_contributions(run_dir)?, read_merge_outputs(run_dir)?))
