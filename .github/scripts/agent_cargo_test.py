@@ -227,6 +227,7 @@ class AgentCargoTest(unittest.TestCase):
 
         self.env = os.environ.copy()
         self.env.pop("CARGO", None)
+        self.env.pop("PROVENANCE_AGENT_CARGO_NATIVE", None)
         self.env.update(
             {
                 "PATH": str(self.bin) + os.pathsep + self.env.get("PATH", ""),
