@@ -293,7 +293,8 @@
         "provenance-store",
         "provenance-transport",
         "tempfile",
-        "tokio"
+        "tokio",
+        "windows-sys"
       ]
     },
     "provenance-codegen": {
