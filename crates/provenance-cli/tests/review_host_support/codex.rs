@@ -371,9 +371,7 @@ impl Hold {
 
     /// The number of `codex queue` calls that started.
     pub fn calls(&self) -> usize {
-        std::fs::read_to_string(&self.calls)
-            .map(|calls| calls.lines().count())
-            .unwrap_or(0)
+        std::fs::read_to_string(&self.calls).map_or(0, |calls| calls.lines().count())
     }
 
     /// Waits until more than `calls` `codex queue` calls started, and returns the time at
