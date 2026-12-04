@@ -183,6 +183,7 @@ name = "simulation_cli"
 name = "simulation_cli_planted"
 
 [dev-dependencies]
+base64 = "0.22.1"
 pulldown-cmark.workspace = true
 assert_cmd.workspace = true
 flate2.workspace = true

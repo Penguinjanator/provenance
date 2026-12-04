@@ -6,7 +6,7 @@
 //! behaviour of the copy until then.
 
 use crate::support::hosted_project::{
-    files_below, graph_files, graph_in_files, provenance, text, HostedProject, KEY,
+    files_below, files_outside_cache, graph_in_files, provenance, text, HostedProject, KEY,
 };
 
 /// The reads whose output on the copy is the output on the files.
@@ -52,6 +52,7 @@ fn reads(repo: &str) -> Vec<Vec<String>> {
         ]),
         words(&["check", "--bindings", "--repo", repo, "--path", repo]),
         words(&["check", "--repo", repo, "--format", "json"]),
+        words(&["check", "--graph", "--repo", repo, "--format", "json"]),
     ]
 }
 
@@ -134,7 +135,7 @@ fn each_write_on_a_copy_is_refused_with_where_to_write_and_changes_nothing() {
     let hosted = HostedProject::start();
     as_copy(&graph, &hosted);
     let address = hosted.address("st");
-    let before = (graph_files(graph.path()), files_below(graph.path()));
+    let before = files_outside_cache(graph.path());
     let source = r#"{"id":"source_catalog","name":"Catalog source","source_type":"document","supersedes":[]}"#;
     let writes: [(&[&str], Option<&str>); 7] = [
         (
@@ -205,16 +206,55 @@ fn each_write_on_a_copy_is_refused_with_where_to_write_and_changes_nothing() {
         ] {
             assert!(said.contains(&named), "{args:?}: {said}");
         }
-        let after = (graph_files(graph.path()), files_below(graph.path()));
-        assert_eq!(after.0, before.0, "{args:?}");
-        let changed = after
-            .1
-            .iter()
-            .filter(|(path, bytes)| {
-                !path.starts_with(".provenance/cache/") && before.1.get(*path) != Some(*bytes)
-            })
-            .map(|(path, _)| path.clone())
-            .collect::<Vec<_>>();
-        assert!(changed.is_empty(), "{args:?}: {changed:?}");
+        assert_eq!(files_outside_cache(graph.path()), before, "{args:?}");
+    }
+}
+
+#[test]
+fn a_write_on_a_copy_gives_the_kind_remote_graph_to_a_json_caller() {
+    let graph = graph_in_files();
+    let repo = graph.path().to_string_lossy().into_owned();
+    let hosted = HostedProject::start();
+    as_copy(&graph, &hosted);
+    let address = hosted.address("st");
+    let writes: [&[&str]; 4] = [
+        &[
+            "source_new",
+            "create",
+            "--type",
+            "source",
+            "--repo",
+            &repo,
+            "--name",
+            "New",
+        ],
+        &["import", "--repo", &repo, "--input", "export.json"],
+        &["materialize", "--repo", &repo],
+        &[
+            "dictionary",
+            "import",
+            "--repo",
+            &repo,
+            "--pdf",
+            "missing.pdf",
+        ],
+    ];
+
+    for args in writes {
+        let mut args = args.to_vec();
+        args.extend(["--format", "json"]);
+        let output = provenance(&repo, &args, None);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let stderr = text(&output.stderr);
+        let refusal: serde_json::Value = serde_json::from_str(stderr.trim())
+            .unwrap_or_else(|error| panic!("{args:?}: {error}: {stderr}"));
+        let failure = &refusal["error"];
+        assert_eq!(failure["kind"], "remote_graph", "{args:?}: {stderr}");
+        assert_eq!(failure["project"], address.as_str(), "{args:?}: {stderr}");
+        let message = failure["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains(&format!("{address}/mcp")),
+            "{args:?}: {stderr}"
+        );
     }
 }

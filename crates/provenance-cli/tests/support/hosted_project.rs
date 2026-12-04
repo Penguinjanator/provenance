@@ -5,8 +5,10 @@
 //! states: `200 {revision, entries}` with the revision as the `ETag`, `304`
 //! for an `If-None-Match` that names the revision, `401` for a key that the
 //! project does not hold, and `404 unknown_target` for a caller with no key
-//! or a project with no state. Each key here is made up.
+//! or a project with no state. A project can also answer a body as given,
+//! for a test of an answer that the pull refuses. Each key here is made up.
 
+use base64::Engine as _;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -14,10 +16,20 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
-/// One project: its key and its state, or no state.
+/// What a project answers to a caller with its key.
+enum Answer {
+    /// The state wire document of the state.
+    State(BTreeMap<String, Vec<u8>>),
+    /// `200` with this body.
+    Body(Vec<u8>),
+    /// `404 unknown_target`: the project holds no graph.
+    Missing,
+}
+
+/// One project: its key and its answer.
 struct Project {
     key: String,
-    state: Option<BTreeMap<String, Vec<u8>>>,
+    answer: Answer,
 }
 
 /// One request that the stand-in answered.
@@ -56,11 +68,20 @@ impl HostedProject {
 
     /// Sets the key and the state of project `name`.
     pub fn project(&self, name: &str, key: &str, state: Option<BTreeMap<String, Vec<u8>>>) {
+        self.answer(name, key, state.map_or(Answer::Missing, Answer::State));
+    }
+
+    /// Sets the key of project `name`, which answers `200` with `body`.
+    pub fn body(&self, name: &str, key: &str, body: Vec<u8>) {
+        self.answer(name, key, Answer::Body(body));
+    }
+
+    fn answer(&self, name: &str, key: &str, answer: Answer) {
         self.shared.lock().unwrap().projects.insert(
             name.to_owned(),
             Project {
                 key: key.to_owned(),
-                state,
+                answer,
             },
         );
     }
@@ -122,11 +143,17 @@ fn answer(mut stream: TcpStream, shared: &Mutex<Shared>) {
     for (name, value) in extra {
         write!(response, "{name}: {value}\r\n").unwrap();
     }
-    write!(response, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
-    stream.write_all(response.as_bytes()).unwrap();
+    write!(response, "Content-Length: {}\r\n\r\n", body.len()).unwrap();
+    // A client that refuses a long body closes the connection before its end.
+    let _ = stream
+        .write_all(response.as_bytes())
+        .and_then(|()| stream.write_all(&body));
 }
 
-fn failure(status: u16, kind: &str) -> (u16, Vec<(String, String)>, String) {
+/// The status, the extra headers and the body of one answer.
+type Response = (u16, Vec<(String, String)>, Vec<u8>);
+
+fn failure(status: u16, kind: &str) -> Response {
     let mut extra = vec![("Content-Type".to_owned(), "application/json".to_owned())];
     if status == 401 {
         extra.push((
@@ -135,7 +162,7 @@ fn failure(status: u16, kind: &str) -> (u16, Vec<(String, String)>, String) {
         ));
     }
     let body = serde_json::json!({"error": {"kind": kind}, "meta": {}});
-    (status, extra, body.to_string())
+    (status, extra, body.to_string().into_bytes())
 }
 
 fn respond(
@@ -143,7 +170,7 @@ fn respond(
     method: &str,
     path: &str,
     headers: &BTreeMap<String, String>,
-) -> (u16, Vec<(String, String)>, String) {
+) -> Response {
     if method != "GET" {
         return failure(405, "method_not_allowed");
     }
@@ -161,17 +188,22 @@ fn respond(
     let Some(project) = project.filter(|project| project.key == key) else {
         return failure(401, "unauthenticated");
     };
-    let Some(state) = &project.state else {
-        return failure(404, "unknown_target");
+    let state = match &project.answer {
+        Answer::State(state) => state,
+        Answer::Body(body) => return (200, Vec::new(), body.clone()),
+        Answer::Missing => return failure(404, "unknown_target"),
     };
     let revision = revision(state);
     let etag = format!("\"{revision}\"");
     if headers.get("if-none-match") == Some(&etag) {
-        return (304, vec![("ETag".to_owned(), etag)], String::new());
+        return (304, vec![("ETag".to_owned(), etag)], Vec::new());
     }
     let entries: BTreeMap<&str, String> = state
         .iter()
-        .map(|(key, bytes)| (key.as_str(), base64(bytes)))
+        .map(|(key, bytes)| {
+            let text = base64::engine::general_purpose::STANDARD.encode(bytes);
+            (key.as_str(), text)
+        })
         .collect();
     let body = serde_json::json!({"revision": revision, "entries": entries});
     (
@@ -180,27 +212,8 @@ fn respond(
             ("ETag".to_owned(), etag),
             ("Content-Type".to_owned(), "application/json".to_owned()),
         ],
-        body.to_string(),
+        body.to_string().into_bytes(),
     )
-}
-
-/// Standard base64 with padding.
-fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut text = String::new();
-    for chunk in bytes.chunks(3) {
-        let word = chunk.iter().enumerate().fold(0u32, |word, (at, byte)| {
-            word | u32::from(*byte) << (16 - 8 * at)
-        });
-        for at in 0..4 {
-            if at <= chunk.len() {
-                text.push(ALPHABET[(word >> (18 - 6 * at) & 63) as usize] as char);
-            } else {
-                text.push('=');
-            }
-        }
-    }
-    text
 }
 
 /// Each file below `directory`, by its path below it with `/` between its
@@ -322,5 +335,13 @@ pub fn graph_files(root: &std::path::Path) -> BTreeMap<String, Vec<u8>> {
     if let Ok(marker) = std::fs::read(root.join(".provenance/remote.json")) {
         files.insert("../remote.json".to_owned(), marker);
     }
+    files
+}
+
+/// Each file below the repository at `root`, except the query cache and its
+/// locks, which a read writes.
+pub fn files_outside_cache(root: &std::path::Path) -> BTreeMap<String, Vec<u8>> {
+    let mut files = files_below(root);
+    files.retain(|path, _| !path.starts_with(".provenance/cache/"));
     files
 }

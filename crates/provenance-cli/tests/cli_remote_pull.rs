@@ -7,17 +7,18 @@
 use crate::support::hosted_project::{
     files_below, graph_files, graph_in_files, provenance, revision, text, HostedProject, KEY,
 };
+use std::collections::BTreeMap;
 
 /// The made-up key of a project that the stand-in does not hold.
 const REVOKED: &str = "pk_rEvOkEdKeYoFpRoJeCtSt0000000000000000000000";
 
-fn empty_repository() -> (tempfile::TempDir, String) {
+pub fn empty_repository() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().to_string_lossy().into_owned();
     (dir, repo)
 }
 
-fn pull(repo: &str, address: &str) -> std::process::Output {
+pub fn pull(repo: &str, address: &str) -> std::process::Output {
     provenance(repo, &["pull", "--project", address, "--repo", repo], None)
 }
 
@@ -50,7 +51,7 @@ fn a_pull_writes_the_state_of_the_project_as_the_copy() {
 }
 
 #[test]
-fn a_second_pull_of_an_unchanged_project_writes_nothing_and_a_change_lands_whole() {
+fn a_second_pull_of_an_unchanged_project_writes_nothing_and_a_change_replaces_the_copy() {
     let graph = graph_in_files();
     let state = files_below(&graph.path().join(".provenance/state"));
     let hosted = HostedProject::start();
@@ -190,4 +191,95 @@ fn a_repository_with_graph_files_refuses_a_pull_and_keeps_its_writes() {
         None,
     );
     assert!(created.status.success(), "{}", text(&created.stderr));
+}
+
+#[test]
+fn a_pull_that_the_copy_cannot_take_keeps_the_last_copy() {
+    let graph = graph_in_files();
+    let state = files_below(&graph.path().join(".provenance/state"));
+    let hosted = HostedProject::start();
+    hosted.project("st", KEY, Some(state.clone()));
+    let (dir, repo) = empty_repository();
+    assert!(pull(&repo, &hosted.address("st")).status.success());
+    let copy = graph_files(dir.path());
+    let mut changed = state;
+    changed.insert("scopes/default/notes.jsonl".to_owned(), b"{}\n".to_vec());
+    // A `:` cannot be in a file name on Windows, so the whole set refuses it.
+    changed.insert("scopes/default/a:b.jsonl".to_owned(), b"{}\n".to_vec());
+    hosted.project("st", KEY, Some(changed));
+
+    let output = pull(&repo, &hosted.address("st"));
+
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stdout));
+    assert_eq!(graph_files(dir.path()), copy);
+}
+
+#[test]
+fn a_pull_repairs_a_copy_whose_files_are_not_its_revision() {
+    let graph = graph_in_files();
+    let state = files_below(&graph.path().join(".provenance/state"));
+    let hosted = HostedProject::start();
+    hosted.project("st", KEY, Some(state.clone()));
+    let (dir, repo) = empty_repository();
+    assert!(pull(&repo, &hosted.address("st")).status.success());
+    let state_dir = dir.path().join(".provenance/state");
+    let key = |end: &str| state.keys().find(|key| key.ends_with(end)).unwrap().clone();
+    std::fs::write(state_dir.join(key("source.jsonl")), b"{}\n").unwrap();
+    std::fs::remove_file(state_dir.join(key("rule.jsonl"))).unwrap();
+    let edited = files_below(&state_dir);
+
+    let output = pull(&repo, &hosted.address("st"));
+
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(files_below(&state_dir), state);
+    assert!(
+        text(&output.stdout).contains("2 state files written, 0 removed"),
+        "{}",
+        text(&output.stdout)
+    );
+    let seen = hosted.seen();
+    assert_eq!(seen[1].status, 200);
+    assert_eq!(
+        seen[1].if_none_match,
+        Some(format!("\"{}\"", revision(&edited)))
+    );
+}
+
+/// The answer of the state read in the state wire contract of provenance-web
+/// (`apps/review/service/contracts/state-wire/read.json`). Its thread shard is
+/// not UTF-8, and its sources shard has CRLF line ends.
+const CONTRACT_READ: &str = r#"{"revision":"sha256:1de84b9c3e4fde2ed80c5d395ce2779f7dcb3bf0d6180120f1e2d265365b8cf4","entries":{"manifest.json":"eyJzY29wZXMiOltdfQ==","scopes/default/rules/rule.jsonl":"","scopes/default/sources/source.jsonl":"eyJpZCI6ImEifQ0KeyJpZCI6ImIifQ==","scopes/default/threads/2026-10.jsonl":"//4gcmF3"}}"#;
+
+#[test]
+fn a_pull_of_the_contract_read_copies_each_byte() {
+    let expected: BTreeMap<String, Vec<u8>> = [
+        ("manifest.json", b"{\"scopes\":[]}".to_vec()),
+        ("scopes/default/rules/rule.jsonl", Vec::new()),
+        (
+            "scopes/default/sources/source.jsonl",
+            b"{\"id\":\"a\"}\r\n{\"id\":\"b\"}".to_vec(),
+        ),
+        (
+            "scopes/default/threads/2026-10.jsonl",
+            b"\xff\xfe raw".to_vec(),
+        ),
+    ]
+    .into_iter()
+    .map(|(key, bytes)| (key.to_owned(), bytes))
+    .collect();
+    let contract_revision =
+        "sha256:1de84b9c3e4fde2ed80c5d395ce2779f7dcb3bf0d6180120f1e2d265365b8cf4";
+    assert_eq!(revision(&expected), contract_revision);
+    let hosted = HostedProject::start();
+    hosted.body("st", KEY, CONTRACT_READ.as_bytes().to_vec());
+    let (dir, repo) = empty_repository();
+
+    let output = pull(&repo, &hosted.address("st"));
+
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(files_below(&dir.path().join(".provenance/state")), expected);
+    let marker: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join(".provenance/remote.json")).unwrap())
+            .unwrap();
+    assert_eq!(marker["revision"], contract_revision);
 }

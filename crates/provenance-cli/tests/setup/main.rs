@@ -80,6 +80,8 @@ mod cli_prime_guidance;
 mod cli_remote_copy;
 #[path = "../cli_remote_pull.rs"]
 mod cli_remote_pull;
+#[path = "../cli_remote_pull_refusals.rs"]
+mod cli_remote_pull_refusals;
 #[path = "../cli_removed_commands.rs"]
 mod cli_removed_commands;
 #[path = "../cli_removed_fields.rs"]

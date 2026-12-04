@@ -19,6 +19,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+#[cfg(test)]
+mod tests;
+
 /// The file that marks a copy, below the `.provenance` directory.
 const MARKER: &str = "remote.json";
 
