@@ -137,3 +137,37 @@ pub fn copy_state(from: &Utf8Path, to: &Utf8Path) {
         std::fs::write(path, bytes).unwrap();
     }
 }
+
+/// How a test enters the section after a stopped write: as a write enters
+/// it, or as a read of the canonical files enters it, through the shared
+/// entry that each such read takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Write,
+    Read,
+}
+
+impl Entry {
+    pub const BOTH: [Self; 2] = [Self::Write, Self::Read];
+
+    /// Each of `items` with each entry.
+    pub fn each<T: Copy, const N: usize>(items: [T; N]) -> impl Iterator<Item = (T, Self)> {
+        items
+            .into_iter()
+            .flat_map(|item| Self::BOTH.map(|entry| (item, entry)))
+    }
+
+    /// Enters the section of `layout` and runs `operation` in it.
+    pub fn run<R>(
+        self,
+        layout: &ProvenanceLayout,
+        operation: impl FnOnce() -> anyhow::Result<R>,
+    ) -> anyhow::Result<R> {
+        match self {
+            Self::Write => crate::publication::with_repository_publication(layout, |_| operation()),
+            Self::Read => {
+                crate::publication::with_repository_read_checked(layout, || Ok(()), operation)
+            }
+        }
+    }
+}
