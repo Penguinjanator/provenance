@@ -206,3 +206,110 @@ fn a_current_catch_up_read_answers_while_a_different_process_reads() {
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("The system reads each edit."), "{body}");
 }
+
+/// Modes that a test sets on paths of a repository, and that it sets back
+/// on drop so that the temporary directory can be removed.
+#[cfg(unix)]
+struct Modes(Vec<(std::path::PathBuf, std::fs::Permissions)>);
+
+#[cfg(unix)]
+impl Modes {
+    /// Sets each path to `mode`. `None` when this user writes through the
+    /// mode, so that the test cannot make a directory that it cannot write.
+    fn read_only(paths: &[std::path::PathBuf]) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        let mut modes = Self(Vec::new());
+        for path in paths {
+            let old = std::fs::metadata(path).unwrap().permissions();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o555)).unwrap();
+            modes.0.push((path.clone(), old));
+        }
+        let probe = paths[0].join("probe");
+        if std::fs::write(&probe, b"").is_ok() {
+            std::fs::remove_file(probe).unwrap();
+            eprintln!("SKIPPED: this user writes through mode 0o555");
+            return None;
+        }
+        Some(modes)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Modes {
+    fn drop(&mut self) {
+        for (path, permissions) in self.0.drain(..).rev() {
+            std::fs::set_permissions(path, permissions).unwrap();
+        }
+    }
+}
+
+/// The first object at the key `stamp` in `value`, depth first.
+fn find_stamp(value: &serde_json::Value) -> Option<&serde_json::Value> {
+    match value {
+        serde_json::Value::Object(fields) => fields
+            .get("stamp")
+            .filter(|stamp| stamp.is_object())
+            .or_else(|| fields.values().find_map(find_stamp)),
+        serde_json::Value::Array(items) => items.iter().find_map(find_stamp),
+        _ => None,
+    }
+}
+
+/// The policy word and the freshness error of the stamp of a read answer.
+fn stamp_of(body: &str) -> (String, Option<String>) {
+    let answer: serde_json::Value = serde_json::from_str(body).unwrap();
+    let stamp = find_stamp(&answer).unwrap_or_else(|| panic!("no stamp: {body}"));
+    (
+        stamp["policy"].as_str().unwrap_or_default().to_owned(),
+        stamp["freshness_error"].as_str().map(str::to_owned),
+    )
+}
+
+/// The status, the policy word and the freshness error of `GET /rules/{RULE}`.
+fn rule_read(host: &Host) -> (u16, String, Option<String>) {
+    let (status, body) = get_body(host, &format!("/rules/{RULE}"))
+        .recv_timeout(ANSWER)
+        .expect("the host answers");
+    assert_eq!(status, 200, "{body}");
+    let (policy, error) = stamp_of(&body);
+    (status, policy, error)
+}
+
+#[cfg(unix)]
+#[test]
+#[verifies("rule_current_projection_answers_under_the_shared_lock", examples)]
+fn a_current_catch_up_read_of_a_checkout_that_cannot_be_written_answers_catch_up() {
+    let repo = repository_with_rule("catch_up");
+    let host = start(repo.path());
+    assert_eq!(rule_read(&host).1, "catch_up");
+
+    let cache = repo.path().join(".provenance/cache");
+    let Some(_modes) = Modes::read_only(&[cache]) else {
+        return;
+    };
+    assert_eq!(
+        rule_read(&host),
+        (200, "catch_up".to_owned(), None),
+        "a current projection has nothing to catch up"
+    );
+}
+
+/// A checkout that a binary with no turnstile made: the publication lock
+/// file exists and can be written, the directory of the lock files cannot.
+#[cfg(unix)]
+#[test]
+#[verifies("rule_canonical_reads_share_the_publication_lock", examples)]
+fn a_read_answers_when_the_turnstile_cannot_be_made() {
+    for policy in ["annotate_only", "catch_up"] {
+        let repo = repository_with_rule(policy);
+        let host = start(repo.path());
+        assert_eq!(rule_read(&host).1, policy);
+
+        let locks = repo.path().join(".provenance/cache/locks");
+        std::fs::remove_file(locks.join("repository.publication.turnstile.lock")).unwrap();
+        let Some(_modes) = Modes::read_only(&[locks]) else {
+            return;
+        };
+        assert_eq!(rule_read(&host), (200, policy.to_owned(), None), "{policy}");
+    }
+}
