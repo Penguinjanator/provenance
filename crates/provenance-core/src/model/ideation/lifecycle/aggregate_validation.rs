@@ -4,8 +4,8 @@ use super::{
     IdeationRecord,
 };
 use crate::model::{
-    disposition_requires_prior_assertion, validate_disposition_intrinsic, DispositionActorRefusal,
-    DispositionRecord, PromotionState, ProposalCard,
+    disposition_requires_prior_assertion, validate_disposition_intrinsic, DispositionActor,
+    DispositionRecord, PromotionState, ProposalCard, Reviewers,
 };
 use provenance_macros::rule;
 use std::collections::BTreeMap;
@@ -37,7 +37,7 @@ pub(super) fn validate(aggregate: IdeationAggregate<'_>) -> anyhow::Result<()> {
         .map(|packet| (packet.id.as_str(), packet))
         .collect::<BTreeMap<_, _>>();
     assertion_validation::validate_assertions(&aggregate, &proposals, &synthesis_packets)?;
-    validate_disposition_links(&aggregate)?;
+    validate_disposition_links(&aggregate, &proposals)?;
     assertion_validation::ensure_qualifying_assertions(
         aggregate.proposals,
         aggregate.synthesis_packets,
@@ -86,7 +86,7 @@ fn validate_actor_allowlists(
             validate_actor_allowlist(
                 proposal,
                 aggregate.assertions,
-                &disposition.actor.id,
+                &disposition.actor,
                 aggregate.disposition_actor_ids,
             )?;
         }
@@ -98,25 +98,17 @@ fn validate_actor_allowlists(
 fn validate_actor_allowlist(
     proposal: &ProposalCard,
     assertions: &[AssertionRecord],
-    actor_id: &str,
-    disposition_actor_ids: &[String],
+    actor: &DispositionActor,
+    reviewers: &Reviewers,
 ) -> anyhow::Result<()> {
     let requires_allowlisted_actor = matches!(
         effective_proposal_state(proposal, assertions, &[]),
         PromotionState::Proposed | PromotionState::Asserted
     );
-    if requires_allowlisted_actor && !disposition_actor_ids.iter().any(|id| id == actor_id) {
-        return Err(allowlist_refusal(disposition_actor_ids).into());
+    if requires_allowlisted_actor {
+        reviewers.admits_decision(actor)?;
     }
     Ok(())
-}
-
-const fn allowlist_refusal(disposition_actor_ids: &[String]) -> DispositionActorRefusal {
-    if disposition_actor_ids.is_empty() {
-        DispositionActorRefusal::NoActorsConfigured
-    } else {
-        DispositionActorRefusal::ActorNotListed
-    }
 }
 
 /// What every disposition must satisfy, wherever it is judged.
@@ -180,13 +172,29 @@ pub fn validate_disposition_admissible<'a>(
 /// `provenance-store`'s write gate. What is left is what only a reader of
 /// whole records can ask: that a disposition sits in
 /// the scope its proposal sits in.
-fn validate_disposition_links(aggregate: &IdeationAggregate<'_>) -> anyhow::Result<()> {
+///
+/// Two decisions on one review submission are not a fault of the scope:
+/// [`crate::review::read_review_rows`] decides what they mean, and a read of
+/// their record refuses the decisions that do not agree. The write gate
+/// still refuses a second decision.
+fn validate_disposition_links(
+    aggregate: &IdeationAggregate<'_>,
+    proposals: &BTreeMap<&str, &ProposalCard>,
+) -> anyhow::Result<()> {
     for (index, disposition) in aggregate.dispositions.iter().enumerate() {
+        let review = proposals
+            .get(disposition.proposal_id.as_str())
+            .is_some_and(|proposal| crate::review::is_review_submission(proposal));
+        let recorded = if review {
+            &[][..]
+        } else {
+            &aggregate.dispositions[..index]
+        };
         let proposal = validate_disposition_admissible(
             disposition,
             aggregate.proposals,
             aggregate.assertions,
-            &aggregate.dispositions[..index],
+            recorded,
         )?;
         anyhow::ensure!(
             disposition.scope_id == proposal.scope_id,
@@ -217,7 +225,10 @@ mod disposition_actor_trigger_tests {
     use serde_json::json;
 
     use super::validate_actor_allowlist;
-    use crate::model::{AssertionRecord, PromotionState, ProposalCard};
+    use crate::model::{
+        AssertionRecord, DispositionActor, DispositionActorRefusal, IdentityType, PromotionState,
+        ProposalCard, Reviewers,
+    };
 
     #[test]
     #[verifies("rule_disposition_actor_allowlist", examples)]
@@ -240,12 +251,28 @@ mod disposition_actor_trigger_tests {
         }))
         .unwrap();
 
-        let error = validate_actor_allowlist(&proposal, &[assertion], "reviewer", &[])
-            .unwrap_err()
-            .to_string();
-        assert!(error.starts_with("no disposition actors configured"));
+        let error = validate_actor_allowlist(
+            &proposal,
+            &[assertion],
+            &DispositionActor::human("reviewer"),
+            &Reviewers::default(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<DispositionActorRefusal>(),
+            Some(&DispositionActorRefusal::NoActorsConfigured(
+                IdentityType::Human
+            )),
+            "{error}"
+        );
 
         proposal.promotion_state = PromotionState::Accepted;
-        validate_actor_allowlist(&proposal, &[], "reviewer", &[]).unwrap();
+        validate_actor_allowlist(
+            &proposal,
+            &[],
+            &DispositionActor::human("reviewer"),
+            &Reviewers::default(),
+        )
+        .unwrap();
     }
 }

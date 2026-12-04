@@ -1,86 +1,12 @@
-use assert_cmd::Command;
+use crate::support::merge_driver::{self, cli, commit, git, git_ok, json};
 use provenance_macros::verifies;
 use serde_json::Value;
 use std::path::Path;
 
-fn cli(repo: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(assert_cmd::cargo::cargo_bin!("provenance"))
-        .args(args)
-        .args(["--repo", repo.to_str().unwrap(), "--format", "json"])
-        .output()
-        .unwrap()
-}
-
-fn json(repo: &Path, args: &[&str]) -> Value {
-    let output = cli(repo, args);
-    assert!(
-        output.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
-}
-
-fn git(repo: &Path, args: &[&str]) -> std::process::Output {
-    provenance_store::git_process::git()
-        .current_dir(repo)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn git_ok(repo: &Path, args: &[&str]) {
-    let output = git(repo, args);
-    assert!(
-        output.status.success(),
-        "git {args:?}: {} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn commit(repo: &Path, message: &str) {
-    git_ok(repo, &["add", "."]);
-    git_ok(repo, &["commit", "-m", message]);
-}
-
 fn repository() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path();
-    git_ok(repo, &["init", "--initial-branch", "main"]);
-    git_ok(repo, &["config", "user.email", "test@example.test"]);
-    git_ok(repo, &["config", "user.name", "Test"]);
-    let binary = assert_cmd::cargo::cargo_bin!("provenance");
-    git_ok(
-        repo,
-        &[
-            "config",
-            "merge.provenance-jsonl.driver",
-            &format!(
-                "'{}' merge-jsonl %O %A %B --output %A --path %P",
-                binary.to_str().unwrap().replace('\\', "/")
-            ),
-        ],
-    );
-    std::fs::write(
-        repo.join(".gitattributes"),
-        ".provenance/state/**/*.jsonl merge=provenance-jsonl\n",
-    )
-    .unwrap();
-    Command::new(binary)
-        .args([
-            "init",
-            "--path",
-            repo.to_str().unwrap(),
-            "--scope",
-            "default",
-            "--path-prefix",
-            ".",
-        ])
-        .assert()
-        .success();
+    let dir = merge_driver::repository();
     json(
-        repo,
+        dir.path(),
         &[
             "req_a",
             "create",
@@ -146,6 +72,44 @@ fn replies_and_new_discussions_on_two_branches_merge_and_load() {
     assert_eq!(assert_readable(repo, &[&x, &y]), 4);
     reply(repo, &x, "2", "after merge");
     assert_eq!(assert_readable(repo, &[&x, &y]), 5);
+}
+
+#[test]
+#[verifies("rule_message_records_its_actor", examples)]
+fn a_merge_of_two_branches_that_each_add_a_reply_keeps_each_actor() {
+    let dir = repository();
+    let repo = dir.path();
+    let x = discuss(repo, "first");
+    let y = discuss(repo, "second");
+    commit(repo, "base");
+    git_ok(repo, &["checkout", "-b", "theirs"]);
+    let theirs = &[y.as_str(), "reply", "--expected-version", "1"];
+    json(
+        repo,
+        &[theirs.as_slice(), &["--actor", "agent-b", "--body", "b"]].concat(),
+    );
+    commit(repo, "theirs");
+    git_ok(repo, &["checkout", "main"]);
+    let ours = &[x.as_str(), "reply", "--expected-version", "1"];
+    json(
+        repo,
+        &[ours.as_slice(), &["--actor", "agent-a", "--body", "a"]].concat(),
+    );
+    commit(repo, "ours");
+    git_ok(repo, &["merge", "theirs", "-m", "merge"]);
+    for (id, actor) in [(&x, "agent-a"), (&y, "agent-b")] {
+        let read = json(repo, &[id, "discussion"]);
+        let actors = read["result"]["messages"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| message["actor"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actors,
+            [serde_json::json!("authoring"), serde_json::json!(actor)]
+        );
+    }
 }
 
 #[test]

@@ -1,8 +1,5 @@
 #![cfg(feature = "test-fixture")]
-mod support {
-    pub mod records;
-    pub mod resource_http;
-}
+use crate::support;
 use axum::{body::Body, http::Request};
 use provenance_core::{MessageRole, NodeType, ScopeId, StableId, ThreadParent};
 use provenance_store::state_store::PostMessageInput;
@@ -190,6 +187,7 @@ async fn legacy_message_member_requires_the_addressed_parent() {
                 node_id: StableId::new("source_shared").unwrap(),
             },
             role: MessageRole::User,
+            actor: "agent".into(),
             body: "Owned by the source.".into(),
         })
         .unwrap();

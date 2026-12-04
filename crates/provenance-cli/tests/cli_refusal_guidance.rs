@@ -1,11 +1,8 @@
-use provenance_macros::verifies;
-mod support {
-    pub mod review_paths;
-}
-use support::review_paths::{create_requirement, init, json_output, provenance};
-#[path = "support/bounded_process.rs"]
-mod bounded_process;
+use crate::bounded_process;
+use crate::support;
 use bounded_process::Bounded;
+use provenance_macros::verifies;
+use support::review_paths::{create_requirement, init, json_output, provenance};
 
 fn json(repo: &str, args: &[&str]) -> serde_json::Value {
     json_output(provenance().args(args).args(["--repo", repo]))
@@ -229,14 +226,21 @@ fn submit_after_guarded_update_names_the_pending_review_and_withdrawal() {
         "provenance api requirements/req_pending/submissions/{pending}/withdraw --method post --input -"
     );
     assert!(error.contains(&withdraw), "{error}");
-    assert!(error.contains(r#"'{"actor":"<actor>"}'"#), "{error}");
+    assert!(
+        error.contains(r#"'{"actor":{"identity_type":"<identity_type>","id":"<actor>"}}'"#),
+        "{error}"
+    );
     let after = json(
         repo,
         &["api", "requirements/req_pending", "--format", "json"],
     );
     assert_eq!(after["data"]["decision"], updated["data"]["decision"]);
     let body = std::path::Path::new(repo).join("withdraw.json");
-    std::fs::write(&body, r#"{"actor":"agent"}"#).unwrap();
+    std::fs::write(
+        &body,
+        r#"{"actor":{"identity_type":"human","id":"reviewer"}}"#,
+    )
+    .unwrap();
     json(
         repo,
         &[

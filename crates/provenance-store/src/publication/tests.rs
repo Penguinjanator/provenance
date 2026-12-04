@@ -1,7 +1,6 @@
-use super::read_only::tests::{record_kind_repositories, scope};
+use super::held_file_tests::stage_two_new_shards;
 use super::*;
 use crate::state_store::RecordStamp::ResolveFromRepository as StampFromGit;
-use provenance_core::NodeType;
 use provenance_macros::verifies;
 
 #[test]
@@ -28,7 +27,7 @@ fn concurrent_first_access_creates_publication_lock_directories_idempotently() {
 #[test]
 fn source_edit_recovery_runs_before_import_recovery() {
     let directory = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(directory.path().to_path_buf()).unwrap();
+    let root = Utf8PathBuf::from_path_buf(dunce::canonicalize(directory.path()).unwrap()).unwrap();
     let layout = ProvenanceLayout::new(root);
     std::fs::create_dir_all(layout.state_dir()).unwrap();
     std::fs::create_dir_all(layout.import_transactions_dir()).unwrap();
@@ -40,7 +39,17 @@ fn source_edit_recovery_runs_before_import_recovery() {
 
     let error = with_repository_publication(&layout, |_| Ok(())).unwrap_err();
 
-    assert!(error.to_string().contains("EOF"), "{error:#}");
+    assert_eq!(
+        format!("{error:#}"),
+        format!(
+            "read marker {}: this program cannot read the content of the marker. Do not remove \
+             the marker or a transaction below .provenance/cache, because a transaction can hold \
+             the only copy of the state. Run a command with the program that wrote the marker: \
+             it completes the write and removes the marker. Then send the call again: EOF while \
+             parsing an object at line 1 column 1",
+            layout.source_edit_marker_path()
+        )
+    );
     assert!(layout.publication_marker_path().exists());
 }
 
@@ -65,77 +74,75 @@ fn recovery_rejects_traversal_outside_import_transactions() {
     )
     .unwrap();
 
-    let error = recover_pending_publication(&layout)
+    let error = with_repository_publication(&layout, |_| Ok(()))
         .unwrap_err()
         .to_string();
 
-    assert!(error.contains("outside the repository cache"), "{error}");
+    assert_eq!(
+        error,
+        format!(
+            "transaction {} is outside {}",
+            layout.import_transactions_dir().join("../../../outside"),
+            dunce::canonicalize(layout.import_transactions_dir())
+                .unwrap()
+                .display()
+        )
+    );
     assert!(outside.join("sentinel").is_file());
 }
 
+/// The description of the Rule names `create_real_directory` as its ancestor
+/// half: the section refuses a link in place of the import transaction
+/// directory before recovery reads the marker, so recovery touches nothing
+/// through the link. The link goes outside the repository, and to a tracked
+/// directory in the repository.
 #[cfg(unix)]
 #[test]
 #[verifies("rule_recovery_stays_in_cache", examples)]
-fn recovery_rejects_symlinked_import_transactions_outside_repository() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(directory.path().join("repo")).unwrap();
-    let outside = Utf8PathBuf::from_path_buf(directory.path().join("outside")).unwrap();
-    let layout = ProvenanceLayout::new(root);
-    std::fs::create_dir_all(layout.state_dir()).unwrap();
-    std::fs::create_dir_all(layout.cache_dir()).unwrap();
-    std::fs::create_dir_all(&outside).unwrap();
-    std::os::unix::fs::symlink(&outside, layout.import_transactions_dir()).unwrap();
-    let transaction = layout.import_transactions_dir().join("Documents");
-    std::fs::create_dir_all(&transaction).unwrap();
-    std::fs::write(transaction.join("sentinel"), "keep").unwrap();
-    std::fs::write(
-        layout.publication_marker_path(),
-        serde_json::to_vec(&serde_json::json!({
-            "transaction_dir": transaction,
+fn a_linked_import_transaction_directory_stops_the_section_before_recovery() {
+    for inside_repository in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(directory.path().join("repo")).unwrap();
+        let target = if inside_repository {
+            root.join("tracked")
+        } else {
+            Utf8PathBuf::from_path_buf(directory.path().join("outside")).unwrap()
+        };
+        let layout = ProvenanceLayout::new(root);
+        std::fs::create_dir_all(layout.state_dir()).unwrap();
+        std::fs::create_dir_all(layout.cache_dir()).unwrap();
+        std::fs::create_dir_all(target.join("transaction")).unwrap();
+        std::fs::write(target.join("transaction/sentinel"), "keep").unwrap();
+        std::os::unix::fs::symlink(&target, layout.import_transactions_dir()).unwrap();
+        let marker = serde_json::json!({
+            "transaction_dir": layout.import_transactions_dir().join("transaction"),
             "phase": "published"
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+        });
+        std::fs::write(
+            layout.publication_marker_path(),
+            serde_json::to_vec(&marker).unwrap(),
+        )
+        .unwrap();
 
-    let error = recover_pending_publication(&layout)
-        .unwrap_err()
-        .to_string();
+        let mut ran = false;
+        let error = with_repository_publication(&layout, |_| {
+            ran = true;
+            Ok(())
+        })
+        .unwrap_err();
 
-    assert!(error.contains("symlink component"), "{error}");
-    assert!(outside.join("Documents/sentinel").is_file());
-}
-
-#[cfg(unix)]
-#[test]
-#[verifies("rule_recovery_stays_in_cache", examples)]
-fn recovery_rejects_symlinked_import_transactions_inside_repository() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = Utf8PathBuf::from_path_buf(directory.path().join("repo")).unwrap();
-    let layout = ProvenanceLayout::new(root.clone());
-    let tracked = root.join("tracked");
-    std::fs::create_dir_all(layout.state_dir()).unwrap();
-    std::fs::create_dir_all(layout.cache_dir()).unwrap();
-    std::fs::create_dir_all(tracked.join("transaction")).unwrap();
-    std::fs::write(tracked.join("transaction/sentinel"), "keep").unwrap();
-    std::os::unix::fs::symlink(&tracked, layout.import_transactions_dir()).unwrap();
-    let transaction = layout.import_transactions_dir().join("transaction");
-    std::fs::write(
-        layout.publication_marker_path(),
-        serde_json::to_vec(&serde_json::json!({
-            "transaction_dir": transaction,
-            "phase": "published"
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-
-    let error = recover_pending_publication(&layout)
-        .unwrap_err()
-        .to_string();
-
-    assert!(error.contains("symlink component"), "{error}");
-    assert!(tracked.join("transaction/sentinel").is_file());
+        assert_eq!(
+            format!("{error:#}"),
+            format!(
+                "publication lock path contains a symlink component: {}",
+                layout.import_transactions_dir()
+            ),
+            "inside the repository: {inside_repository}"
+        );
+        assert!(!ran);
+        assert!(target.join("transaction/sentinel").is_file());
+        assert!(layout.publication_marker_path().is_file());
+    }
 }
 
 #[cfg(unix)]
@@ -163,7 +170,7 @@ fn recovery_rejects_a_symlink_component_even_when_the_written_path_resolves_insi
     )
     .unwrap();
 
-    let error = recover_pending_publication(&layout)
+    let error = with_repository_publication(&layout, |_| Ok(()))
         .unwrap_err()
         .to_string();
 
@@ -194,7 +201,7 @@ fn recovery_clears_published_marker_when_transaction_is_missing() {
     )
     .unwrap();
 
-    recover_pending_publication(&layout).unwrap();
+    with_repository_publication(&layout, |_| Ok(())).unwrap();
 
     assert!(layout.state_dir().is_dir());
     assert!(!layout.publication_marker_path().exists());
@@ -214,13 +221,13 @@ fn recovery_rejects_a_transaction_that_is_a_regular_file() {
         layout.publication_marker_path(),
         serde_json::to_vec(&serde_json::json!({
             "transaction_dir": transaction,
-            "phase": "backup_created"
+            "phase": "installing"
         }))
         .unwrap(),
     )
     .unwrap();
 
-    let error = recover_pending_publication(&layout)
+    let error = with_repository_publication(&layout, |_| Ok(()))
         .unwrap_err()
         .to_string();
 
@@ -255,7 +262,7 @@ fn a_symlinked_cache_is_refused_before_recovery_runs() {
         layout.publication_marker_path(),
         serde_json::to_vec(&serde_json::json!({
             "transaction_dir": transaction,
-            "phase": "backup_created"
+            "phase": "installing"
         }))
         .unwrap(),
     )
@@ -336,8 +343,8 @@ fn a_nested_section_completes_on_the_held_store_and_is_refused_through_an_alias(
     assert_eq!(refused, [true, true]);
 }
 
-/// The probe starts the host read while the publication holds its lock with the live state
-/// moved away, and does not wait for it. The open and the manifest read wait for the publication.
+/// The probe starts the host read while the publication holds its lock with the changed files
+/// installed, and does not wait for it. The open and the manifest read wait for the publication.
 #[test]
 #[verifies("rule_preparation_reads_published_state", examples)]
 fn a_repository_read_in_the_publication_gap_waits_for_the_publication() {
@@ -355,7 +362,7 @@ fn a_repository_read_in_the_publication_gap_waits_for_the_publication() {
     )
     .unwrap();
     let reader = std::rc::Rc::new(std::cell::RefCell::new(None));
-    crate::test_probes::arm("state_after_backup_rename", {
+    crate::test_probes::arm("state_installed", {
         let reader = reader.clone();
         move || {
             let root = root.clone();
@@ -366,127 +373,17 @@ fn a_repository_read_in_the_publication_gap_waits_for_the_publication() {
         }
     });
     let mut published = manifest;
-    published.disposition_actor_ids = vec!["actor_after".to_owned()];
+    let after = provenance_core::DispositionActor::human("actor_after");
+    published.disposition_actor_ids = std::iter::once(after).collect();
     with_repository_publication(&layout, |held| {
         with_staged_state(held, false, StampFromGit, |staged| {
             let manifest = staged.layout.manifest_path();
-            staged.publish_shard(&manifest, serde_json::to_vec(&published)?)
+            staged.publish_shard(&manifest, serde_json::to_vec(&published)?)?;
+            stage_two_new_shards(staged)
         })
     })
     .unwrap();
-    crate::test_probes::disarm("state_after_backup_rename");
+    crate::test_probes::disarm("state_installed");
     let reader = reader.take().expect("the publication reached the gap");
     assert_eq!(reader.join().unwrap().unwrap(), published);
-}
-
-/// The probe reads the record kinds on another thread while the
-/// publication has moved the live state to its backup. The read takes no
-/// lock, so it does not wait, and it finds no record.
-#[test]
-#[verifies("rule_read_only_section_stays_inside_the_store", examples)]
-fn read_only_record_kinds_in_the_publication_swap_find_no_record() {
-    let (_directory, live, _copy) = record_kind_repositories();
-    let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
-    crate::test_probes::arm("state_after_backup_rename", {
-        let answer = answer.clone();
-        let live = live.clone();
-        move || {
-            let live = live.clone();
-            let reader =
-                std::thread::spawn(move || read_only_record_kinds(&live, &scope(), "source_help"));
-            answer.replace(Some(reader.join().expect("the reader does not panic")));
-            Ok(())
-        }
-    });
-    let published = with_repository_publication(&live, |held| {
-        with_staged_state(held, false, StampFromGit, |_staged| Ok(()))
-    });
-    crate::test_probes::disarm("state_after_backup_rename");
-    published.unwrap();
-    let answer = answer.take().expect("the publication reached the swap");
-    assert_eq!(answer.unwrap(), Vec::<NodeType>::new());
-    assert_eq!(
-        read_only_record_kinds(&live, &scope(), "source_help").unwrap(),
-        vec![NodeType::Source],
-        "after the publication the record is found again"
-    );
-}
-
-#[test]
-#[verifies("rule_read_only_store_refuses_writes", examples)]
-fn a_read_only_write_is_refused_and_creates_no_path() {
-    let (_directory, _live, copy) = record_kind_repositories();
-    let shard = crate::shards::path_for(&copy, &scope(), NodeType::Source);
-    let before = std::fs::read(&shard).unwrap();
-    let imported = provenance_core::ScopeId::new("imported").unwrap();
-    with_read_only_validation(&copy, |store| {
-        assert!(store
-            .mutate_jsonl_records(&shard, |records: &mut Vec<serde_json::Value>| {
-                records.clear();
-                Ok(())
-            })
-            .is_err());
-        assert!(store
-            .mutate_jsonl_records_if(&shard, |_: &mut Vec<serde_json::Value>| Ok(true))
-            .is_err());
-        assert!(store
-            .permitting(&[shard.as_path()], "*", |_| Ok(()))
-            .is_err());
-        assert!(with_staged_state(store, false, StampFromGit, |_| Ok(())).is_err());
-        let mut sources = store.list_sources(&scope())?;
-        sources[0].id = provenance_core::StableId::new("source_not_in_repository")?;
-        let refusals = [
-            store
-                .import_scope(
-                    &imported,
-                    &crate::state_store::ScopeShards {
-                        sources: &sources,
-                        ..Default::default()
-                    },
-                )
-                .map(drop),
-            store
-                .begin_verification(
-                    scope(),
-                    crate::state_store::BeginVerificationInput {
-                        rule: Some("rule_absent".to_string()),
-                        declaration: None,
-                        key: "check".to_string(),
-                        method: "examples".to_string(),
-                        declared_by: "tester".to_string(),
-                        file: Some("tests/check.rs".into()),
-                        symbol: None,
-                        commit: None,
-                    },
-                    provenance_core::VerificationMethod::Examples,
-                )
-                .map(drop),
-            store
-                .complete_verification(
-                    &scope(),
-                    crate::state_store::CompleteVerificationInput {
-                        run: "run_absent".to_string(),
-                        status: "passed".to_string(),
-                        error: None,
-                    },
-                )
-                .map(drop),
-        ];
-        for refusal in refusals {
-            assert!(refusal.unwrap_err().to_string().contains("cannot write"));
-        }
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(std::fs::read(&shard).unwrap(), before);
-    for path in [
-        copy.scopes_dir().join(imported.as_str()),
-        copy.verification_runs_path(&scope()),
-        copy.verification_runs_lock_path(&scope()),
-        copy.publication_lock_path(),
-        copy.cache_dir(),
-        copy.import_transactions_dir(),
-    ] {
-        assert!(!path.exists(), "{path} exists");
-    }
 }

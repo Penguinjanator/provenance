@@ -82,7 +82,7 @@ fn feedback(body: &str) -> Value {
 fn withdraw(store: &StateStore, proposal: &StableId) -> anyhow::Result<CycleEntry> {
     store.withdraw_record_review(
         serde_json::from_value(
-            json!({"scope_id":"default","actor":"agent","proposal_id":proposal}),
+            json!({"scope_id":"default","actor":{"identity_type":"agent","id":"agent"},"proposal_id":proposal}),
         )
         .unwrap(),
     )
@@ -277,11 +277,17 @@ fn an_unauthorized_actor_cannot_accept_a_review() {
         &artifact(),
     )
     .unwrap_err();
-    assert!(error.to_string().contains("allowlist"), "{error}");
-    assert!(matches!(
-        crate::write_error::WriteError(error).safe(),
-        crate::write_error::WriteFailure::AccessDenied
-    ));
+    let text = "The manifest field disposition_actor_ids does not contain the actor of a review \
+                decision. To change this field, use the command provenance init \
+                --disposition-actor-id <DISPOSITION_ACTOR_ID>. Give --disposition-actor-id one \
+                time for each person that can make a review decision.";
+    assert_eq!(error.to_string(), text);
+    let crate::write_error::WriteFailure::AccessDenied { message } =
+        crate::write_error::WriteError(error).safe()
+    else {
+        panic!("the refusal is not access_denied");
+    };
+    assert_eq!(message.as_deref(), Some(text));
     assert_eq!(
         store.list_dispositions(&scope()).unwrap(),
         [] as [provenance_core::DispositionRecord; 0]
@@ -457,3 +463,5 @@ mod error_order;
 mod legacy;
 #[path = "decision_tests/rejection_tests.rs"]
 mod rejection_tests;
+#[path = "decision_tests/status_requests.rs"]
+mod status_requests;

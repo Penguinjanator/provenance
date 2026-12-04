@@ -61,8 +61,8 @@ Subresources have parent-owned addresses:
 - `GET /rules/{id}/evidence` reads implementation, verification, and
   Requirement-change evidence. `implementations` and `verifications` have the
   names and item shape of `affected_rules[]` in the impact answer: the
-  `#[rule]` and `#[verifies]` attributes from the file scan and the typed
-  bindings. `implementation_bindings` and `verification_bindings` hold only the
+  binding sites from the file scan (`@provenance` comments, `#[rule]` and
+  `#[verifies]` attributes, and helper calls) and the typed bindings. `implementation_bindings` and `verification_bindings` hold only the
   typed records. The two site lists stop at `limit` and `has_more` says so;
   `scan_cut` says the scan stopped at the configured file count. The stamp
   gives `scanned_sites` as live.
@@ -93,7 +93,13 @@ Actions are POSTs on a resource path with one declared action name:
   Submit creates the Proposal ID and Proposal key and returns both values. A
   client uses the returned Proposal ID in a later decide or withdraw path.
   Decide creates and returns the Disposition ID. The separate submit and
-  withdraw operations remain available.
+  withdraw operations remain available. The `actor` of decide and of withdraw
+  is the object `{"identity_type":"human|agent|service","id":"..."}`. Decide
+  needs an actor whose identity type and ID equal one entry of the manifest
+  field `disposition_actor_ids`. Withdraw needs the author of the submission
+  or such an actor; each other actor gets 403 `access_denied`. A submission
+  from a write that gives no actor has no author. The stored Withdrawal records
+  the actor object that the check used.
 - Verification: `POST /verification-runs/begin-verification`, and
   `POST /verification-runs/{run_id}/complete-verification`. Begin retains
   Rule-ID and declaration-reference targeting.
@@ -112,7 +118,15 @@ These exceptions imply no new persistent plan records, no generic action
 dispatch, and no weaker authoring ownership checks.
 
 Typed-spec apply (`POST /authoring-changes`) records an occurrence for each
-changed enrolled record and refuses to delete an enrolled record. It continues
+changed enrolled record and refuses to delete an enrolled record. The plan
+(`POST /authoring-plans`) shows each deletion that apply refuses with the state
+`refused` and a `refusal`. Its `kind` is `review_submission` or `disposition`,
+and its `message` is the text of the apply refusal. The plan counts the entry
+in `refused`, not in `deleted`. A Disposition that names a record that the
+scope does not have fails the plan, the apply and each other read of the
+ideation records with `invalid_state_file` at the line that stores the
+Disposition: its line in the Disposition file, or the line of its landing.
+Apply continues
 to replace un-enrolled graph state without journal entries because those
 records have not entered review. When apply deletes a record, also by cascade,
 it deletes the Discussions of that record, active or resolved, with their
@@ -137,7 +151,11 @@ A collection POST publishes the new graph record and its first review submission
 in one state write. A PATCH that changes review content publishes the new
 revision and a new submission in one state write. The prior pending submission
 becomes superseded; the client does not withdraw it. A PATCH that changes only
-lifecycle status keeps the current revision and submission. The current member
+lifecycle status keeps the current revision and submission, except a change of a
+Rule or a Requirement to active or archived. That change opens a status request
+at the current revision, and the status changes when an allowed reviewer accepts
+it. For a Requirement archive, the acceptance also runs the archive cascade. The
+current member
 read carries the current submission under `decision.pending`, including its
 server-created Proposal ID and revision. Each decision binds the exact submitted
 record revision. Superseded Proposals, decisions, feedback, and before and after
@@ -222,6 +240,55 @@ A write returns 409 with `state_changed` when the stored state changed after
 the write read it and before the write landed. The write saved nothing. The
 `message` field gives the next step: read the records again, then send the
 write again. The server does not repeat the write.
+
+A read or a write returns 500 with `invalid_state_file` when a file in the
+state directory does not parse, or when stored records do not agree. The
+refusal has `file`, the path below the state directory, `line`, from 1, and
+`message`, the cause without its location. It can also have the optional
+member `hint`, the step that corrects the state. When the reader of the file
+has a correction of its own, `hint` is that correction. Else `hint` first
+tells the person to correct the line that `file` and `line` name and to do
+the operation again, and then gives the two procedures that give a state
+that reads, each with what it removes. A file that is not in the state directory has no `hint`.
+
+A document read whose catch-up fails returns 409 with
+`document_catch_up_failed`. The document read does not answer from the
+stored projection. With no stored revision, the read refuses with
+`no_projection` first. `message` is the cause as text, without its
+location. When a state line does not parse, the refusal also has the
+location fields of `invalid_state_file`: `file`, the path below the state
+directory, and `line`, from 1. The refusal has `file` and `line` together,
+or neither. A cause that has no file has only `message`, which says what
+the cause is. A state line that does not parse also gives `hint`, the step
+that corrects it, as `invalid_state_file` gives it. The client reads the
+document again after a temporary cause, such as a cache close that did not
+finish in time. It corrects a cause in the record files first. The client
+reads these fields and does not parse the text.
+
+A read with no stored revision returns 409 with `no_projection`. Its
+members `file`, `line`, `message` and `hint` have the meaning that they have
+in `document_catch_up_failed`, and each of them is optional:
+
+- When the catch-up of the read failed, the refusal gives the cause as
+  `document_catch_up_failed` gives it. A state line that does not parse
+  gives `file`, `line`, `message` and `hint`, the correction of that line.
+  A cause with no file, such as a `depends_on` cycle, gives only `message`,
+  which names the records. Such a refusal does not name
+  `provenance materialize`, because that command refuses with the same cause.
+- When the read database file does not exist, `message` is the error of the
+  database, and `hint` is `` run `provenance materialize` ``, which builds
+  the file.
+- When the read database file exists and does not open, `message` is the
+  error of the database, and the refusal has no `hint`, because
+  `provenance materialize` refuses with the same error.
+- When the read has no cause, the refusal has only `hint`:
+  `` run `provenance materialize` ``.
+
+`file` is the path below the state directory, as `invalid_state_file` gives
+it. A path in `hint` that the reader of a record file gives is relative to
+the directory of the scope. In `message`, a path below the repository is
+relative to the repository root, and any other absolute path is only its file
+name.
 
 ## 6. Compatibility tuple and gate
 

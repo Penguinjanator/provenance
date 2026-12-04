@@ -272,7 +272,11 @@ async fn deliver(
                 return;
             }
         };
-        match read(&inner, &target, &mut follower, &frame).await {
+        let read = tokio::select! {
+            read = read(&inner, &target, &mut follower, &frame) => read,
+            _ = stop.changed() => return,
+        };
+        match read {
             Ok(frames) => {
                 for frame in &frames {
                     if queue_or_report(&inner, &target, frame).await.is_err() {
@@ -321,7 +325,8 @@ async fn next(
 
 /// Reads current state for one frame. A page write between two document pages makes the
 /// later page refuse, so a failed read runs once more; that read sees no next sequence and
-/// delivers a full document.
+/// delivers a full document. When that read also fails, it runs again after the state files
+/// stop changing.
 async fn read(
     inner: &Inner,
     target: &Target,
@@ -333,12 +338,12 @@ async fn read(
         .await;
     if read.is_err() {
         read = follower
-            .step(&inner.place, &target.root, target.limit, frame)
+            .settled_step(&inner.place, &target.root, target.limit, frame)
             .await;
     }
     read.map_err(|error| {
         let (epoch, sequence) = follower.position();
-        OutputFrame::read_error(epoch, sequence, error.to_string())
+        OutputFrame::read_error(epoch, sequence, &error)
     })
 }
 

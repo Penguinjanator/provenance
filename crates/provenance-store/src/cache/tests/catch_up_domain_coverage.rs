@@ -1,8 +1,7 @@
 //! The byte domain of a family is every file its readers read.
 //!
-//! Messages span month shards.
-//! directory. Five ideation families overlay records from the landings
-//! shard. These tests pin each complete byte domain against a fresh rebuild.
+//! Messages span month shards. These tests pin each complete byte domain
+//! against a fresh rebuild.
 
 use super::super::*;
 use super::catch_up_behavior::assert_catch_up_equals_rebuild;
@@ -120,7 +119,7 @@ async fn a_second_month_message_shard_is_covered_by_the_sweep() {
         format!(
             "{}\n",
             serde_json::json!({"scope_id": scope.as_str(),
-                "id": "message_late", "thread_id": "thread_a", "role": "user",
+                "id": "message_late", "thread_id": "thread_a", "role": "user", "actor": "agent",
                 "body": "Late month", "created_at": 2})
         ),
     )

@@ -1,8 +1,8 @@
 use provenance_core::{ImplementationBinding, NodeType, Requirement, Rule, ScopeId, Source};
 
-use super::{cascade::Cascade, replace_records};
+use super::{cascade::Cascade, refusals::RefusedDeletion, replace_records};
 use crate::shards;
-use crate::state_store::{ReconciledResource, StateStore, TypedSpecResult};
+use crate::state_store::{StateStore, TypedSpecResult};
 
 pub(super) struct Replacement {
     pub sources: Vec<Source>,
@@ -10,6 +10,8 @@ pub(super) struct Replacement {
     pub rules: Vec<Rule>,
     pub implementations: Vec<ImplementationBinding>,
     pub cascade: Cascade,
+    /// The first deletion that review history keeps, if one does.
+    pub refused: Option<RefusedDeletion>,
 }
 
 impl Replacement {
@@ -18,8 +20,6 @@ impl Replacement {
         store: &StateStore,
         scope: &ScopeId,
         result: &TypedSpecResult,
-        requirement_resources: &[ReconciledResource],
-        rule_resources: &[ReconciledResource],
     ) -> anyhow::Result<()> {
         let replacements = self
             .sources
@@ -44,13 +44,10 @@ impl Replacement {
         for rule in &self.rules {
             rule.validate_archive()?;
         }
-        self.cascade.ensure_dispositions_survive(
-            store,
-            scope,
-            &self.sources,
-            &self.requirements,
-            &self.rules,
-        )?;
+        crate::state_store::read_budget::ensure_slice_within_read_budget(&self.implementations)?;
+        if let Some(refused) = self.refused {
+            return Err(refused.refuse());
+        }
         store.publish_typed_spec(scope, &result.declared_by, |store| {
             store
                 .replace_graph_records(&shards::sources_path(&store.layout, scope), self.sources)?;
@@ -66,7 +63,7 @@ impl Replacement {
                 self.implementations,
             )?;
             self.cascade.publish(store, scope)?;
-            store.raise_requirement_reviews(scope, requirement_resources, rule_resources)
+            store.raise_requirement_reviews(scope, &result.resources)
         })
     }
 }

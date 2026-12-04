@@ -1,5 +1,4 @@
-#[allow(dead_code)]
-mod review_support;
+use crate::review_support;
 use provenance_core::StableId;
 use provenance_macros::verifies;
 use provenance_store::state_store::StateStore;
@@ -19,7 +18,7 @@ fn withdraw(store: &StateStore, proposal: &StableId) {
     store
         .withdraw_record_review(
             serde_json::from_value(json!({
-                "scope_id":"default", "actor":"ben", "proposal_id":proposal,
+                "scope_id":"default", "actor":{"identity_type":"agent","id":"ben"}, "proposal_id":proposal,
                 "declared_by":null, "reason":"The text needs more work."
             }))
             .unwrap(),

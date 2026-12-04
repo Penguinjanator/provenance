@@ -66,8 +66,8 @@ async fn a_read_with_no_database_names_the_file_and_creates_nothing() {
             .unwrap_err()
             .to_string();
         let expected =
-            format!("no projection revision in {database}; run `provenance materialize` (");
-        assert!(refused.starts_with(&expected), "{policy:?}: {refused}");
+            "no projection revision in .provenance/cache/provenance.db; run `provenance materialize` (";
+        assert!(refused.starts_with(expected), "{policy:?}: {refused}");
         assert!(!database.exists(), "{policy:?}");
     }
 }

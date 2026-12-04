@@ -1,10 +1,10 @@
-use super::validate_submission_address;
 use crate::{
     review::publication::with_record_state,
     review::{
         decision_input::WithdrawRecordReview,
-        decision_state::{check_request_size, review_submission, CycleFacts, Receipt},
+        decision_state::{check_request_size, review_submission, Receipt},
         new_id, owner_matches,
+        review_rows::StoredRows,
     },
     shards,
     state_store::{RecordStamp, StateStore},
@@ -12,7 +12,7 @@ use crate::{
 };
 use provenance_core::{
     review::{CycleEntry, CycleFact},
-    DispositionDecision, NodeType, StableId, Withdrawal,
+    NodeType, StableId, Withdrawal,
 };
 use provenance_macros::rule;
 
@@ -41,7 +41,7 @@ impl StateStore {
         addressed: Option<(NodeType, StableId)>,
         input: WithdrawRecordReview,
     ) -> anyhow::Result<CycleEntry> {
-        crate::write_error::ensure_actor(&input.actor)?;
+        crate::write_error::ensure_actor(&input.actor.id)?;
         if let Some(reason) = &input.reason {
             if reason.trim().is_empty() {
                 return Err(crate::refusal::refuse!(
@@ -54,15 +54,15 @@ impl StateStore {
         let scope = input.scope_id.clone();
         self.with_repository_publication(move |held| {
             crate::review::ensure_manifest_scope(held, &scope)?;
-            let proposal = review_submission(held, &scope, &input.proposal_id)?;
-            let facts = CycleFacts::validated(held, &scope)?;
-            validate_submission_address(
-                &proposal,
-                addressed.as_ref().map(|(kind, id)| (*kind, id)),
-            )?;
+            let stored = StoredRows::read(held, &scope)?;
+            let facts = stored.facts()?;
+            let addressed = addressed.as_ref().map(|(kind, id)| (*kind, id));
+            facts.ensure_addressed(&input.proposal_id, addressed)?;
+            let proposal = review_submission(held, &scope, &facts, &input.proposal_id)?;
             let kind = NodeType::from(proposal.traceability.target.artifact_type);
             let record_id = &proposal.traceability.target.artifact_id;
             let record = crate::families::review_families::record(held, &scope, kind, record_id)?;
+            let review = facts.record(kind, record_id)?;
             owner_matches(&record, input.declared_by.as_deref())?;
             let binding = proposal
                 .record_revision
@@ -73,14 +73,11 @@ impl StateStore {
             })?;
             let refusal = if revision != binding.revision {
                 Some("this review submission is stale")
-            } else if facts.is_withdrawn(&input.proposal_id) {
+            } else if review.is_withdrawn(&input.proposal_id) {
                 Some("this review submission is already withdrawn")
-            } else if facts.dispositions().iter().any(|disposition| {
-                disposition.proposal_id == input.proposal_id
-                    && disposition.decision == DispositionDecision::Accepted
-            }) {
+            } else if review.is_accepted(&input.proposal_id) {
                 Some("this review submission is accepted")
-            } else if facts.is_replaced(&proposal) {
+            } else if review.is_replaced(&proposal) {
                 Some("this review submission was replaced by a later submission")
             } else {
                 None
@@ -91,6 +88,10 @@ impl StateStore {
                     "{reason}"
                 ));
             }
+            let author = super::super::write_actor::author(proposal.actor.as_deref());
+            held.manifest()?
+                .disposition_actor_ids
+                .admits_withdrawal(&input.actor, author)?;
             with_record_state(held, RecordStamp::ResolveFromRepository, |staged| {
                 staged.commit_withdrawal(input)
             })
@@ -99,7 +100,9 @@ impl StateStore {
 
     /// Writes the Withdrawal record of one review submission.
     fn commit_withdrawal(&self, input: WithdrawRecordReview) -> anyhow::Result<CycleEntry> {
-        let proposal = review_submission(self, &input.scope_id, &input.proposal_id)?;
+        let stored = StoredRows::read(self, &input.scope_id)?;
+        let facts = stored.facts()?;
+        let proposal = review_submission(self, &input.scope_id, &facts, &input.proposal_id)?;
         let kind = NodeType::from(proposal.traceability.target.artifact_type);
         let record_id = proposal.traceability.target.artifact_id.clone();
         let path = shards::withdrawals_path(&self.layout, &input.scope_id);
@@ -120,7 +123,7 @@ impl StateStore {
             fact: CycleFact::Withdrawn,
             disposition_id: None,
             feedback_message_id: None,
-            actor: input.actor,
+            actor: input.actor.id,
         }
         .entry())
     }

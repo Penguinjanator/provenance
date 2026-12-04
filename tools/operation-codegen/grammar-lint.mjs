@@ -292,6 +292,7 @@ export const FAILURE_STATUS = new Map([
   ['unavailable_needs', 503], ['host_busy', 503], ['internal', 500],
   ['resource_not_found', 404], ['read_failed', 500], ['file_access_denied', 403],
   ['file_unavailable', 503], ['git_unavailable', 503], ['cache_close_timed_out', 503],
+  ['state_file_in_use', 503],
   ['cursor_invalid', 409], ['cursor_revision_changed', 409], ['page_budget_exceeded', 409],
   ['page_record_too_large', 409], ['document_root_missing', 409],
   ['document_catch_up_failed', 409], ['git_revision_not_found', 409], ['no_projection', 409],
@@ -312,6 +313,15 @@ export const FAILURE_STATUS = new Map([
   ['record_too_large', 400], ['invalid_state_file', 500],
 ]);
 
+// The `kind` of `schema` when it is a failure variant: an object with a
+// constant `kind`. Else undefined.
+export function failureVariantKind(schema) {
+  const kind = schema?.properties?.kind?.const;
+  return typeof kind === 'string' ? kind : undefined;
+}
+
+// The `kind` of each failure variant below `schema`. The fields of a failure
+// variant are its payload, so a `kind` union in them is not a failure variant.
 export function failureKinds(document, schema, seen = new Set(), kinds = new Set()) {
   if (Array.isArray(schema)) {
     for (const child of schema) failureKinds(document, child, seen, kinds);
@@ -325,8 +335,8 @@ export function failureKinds(document, schema, seen = new Set(), kinds = new Set
     failureKinds(document, resolvePointer(document, reference), seen, kinds);
     return kinds;
   }
-  const kind = schema.properties?.kind?.const;
-  if (typeof kind === 'string') kinds.add(kind);
+  const kind = failureVariantKind(schema);
+  if (kind !== undefined) return kinds.add(kind);
   for (const child of Object.values(schema)) failureKinds(document, child, seen, kinds);
   return kinds;
 }

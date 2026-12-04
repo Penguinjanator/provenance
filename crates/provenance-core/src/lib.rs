@@ -4,6 +4,7 @@
 // The `Relations` derive names this crate by its package name, inside it too.
 extern crate self as provenance_core;
 
+pub mod actor_input;
 pub mod authoring;
 pub mod coverage;
 pub mod model;
@@ -28,8 +29,8 @@ pub use model::{
     NodeType, PromotionState, Proposal, ProposalCard, ProposalTraceability, ProposalType, Question,
     QuestionStatus, RecordRevisionBinding, RepoPathPrefix, RequiredHumanDecision, Requirement,
     RequirementReview, RequirementStatus, Resolution, ResolutionInput, ResolutionInputType,
-    ResolutionMethod, ResolutionStatus, Rule, RuleSeverity, RuleStatus, Scope, ScopeId, Source,
-    SourceReference, SourceType, SpeculationMarker, StableId, Stamp, SuggestedArtifact,
+    ResolutionMethod, ResolutionStatus, Reviewers, Rule, RuleSeverity, RuleStatus, Scope, ScopeId,
+    Source, SourceReference, SourceType, SpeculationMarker, StableId, Stamp, SuggestedArtifact,
     SuggestedArtifactChange, SynthesisPacket, Thread, ThreadParent, ThreadStatus, Topic,
     TopicStatus, UncertaintyLevel, UncertaintyRating, UnsupportedRecommendation,
     UnsupportedSpeculation, VerificationBinding, VerificationMethod, VerificationRun,

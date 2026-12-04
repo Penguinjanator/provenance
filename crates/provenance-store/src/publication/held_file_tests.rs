@@ -6,6 +6,18 @@
 
 use super::*;
 use crate::state_store::RecordStamp::ResolveFromRepository as StampFromGit;
+use crate::state_store::StateStore;
+
+/// Puts two new empty shards in the stage, so it lands as a whole set.
+pub(super) fn stage_two_new_shards(staged: &StateStore) -> anyhow::Result<()> {
+    let scope = provenance_core::ScopeId::new("default")?;
+    let shard = |kind| crate::shards::path_for(&staged.layout, &scope, kind);
+    let kinds = [
+        provenance_core::NodeType::Topic,
+        provenance_core::NodeType::Question,
+    ];
+    staged.publish_shards(kinds.map(|kind| (shard(kind), Vec::new())).into())
+}
 
 /// This test has no Rule: no active Rule states that a write passes while a
 /// reader has a file of the state open.
@@ -13,9 +25,9 @@ use crate::state_store::RecordStamp::ResolveFromRepository as StampFromGit;
 /// The test uses a private surface because no public call stops between two
 /// writes of the publication marker, so only the probe can hold it open there.
 ///
-/// The probe opens the publication marker when the publication has moved the
-/// live state to its backup, and keeps the handle until the publication
-/// returns. The next marker writes replace the open marker.
+/// The probe opens the publication marker when the publication has written
+/// it, and keeps the handle until the publication returns. The next marker
+/// write replaces the open marker.
 #[test]
 fn a_publication_passes_while_a_reader_has_the_marker_open() {
     let directory = tempfile::tempdir().unwrap();
@@ -32,7 +44,7 @@ fn a_publication_passes_while_a_reader_has_the_marker_open() {
     )
     .unwrap();
     let held = std::rc::Rc::new(std::cell::RefCell::new(None));
-    crate::test_probes::arm("state_after_backup_rename", {
+    crate::test_probes::arm("state_marker_prepared", {
         let held = held.clone();
         let marker = layout.publication_marker_path();
         move || {
@@ -41,15 +53,18 @@ fn a_publication_passes_while_a_reader_has_the_marker_open() {
         }
     });
     let mut published = manifest;
-    published.disposition_actor_ids = vec!["actor_after".to_owned()];
+    published.disposition_actor_ids =
+        std::iter::once(provenance_core::DispositionActor::human("actor_after")).collect();
     let result = with_repository_publication(&layout, |held| {
         with_staged_state(held, false, StampFromGit, |staged| {
             let manifest = staged.layout.manifest_path();
-            staged.publish_shard(&manifest, serde_json::to_vec(&published)?)
+            staged.publish_shard(&manifest, serde_json::to_vec(&published)?)?;
+            // A stage of one key lands with no marker.
+            stage_two_new_shards(staged)
         })
     });
-    crate::test_probes::disarm("state_after_backup_rename");
-    let handle = held.take().expect("the publication reached the swap");
+    crate::test_probes::disarm("state_marker_prepared");
+    let handle = held.take().expect("the publication reached its marker");
     result.unwrap_or_else(|error| panic!("{error:#}"));
     drop(handle);
     let repository = crate::repository::Repository::open(root.as_std_path(), "default");

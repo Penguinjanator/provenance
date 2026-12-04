@@ -5,6 +5,7 @@ use crate::{
     state_store::{CreateRequirementInput, RequirementClearField, UpdateRequirementInput},
 };
 use provenance_core::{
+    actor_input::ActorInput,
     review::{CycleEntry, RequirementDecisionState, RequirementEditState},
     CanonicalArtifact, DispositionActor, DispositionDecision, Requirement, RequirementStatus,
     ScopeId, StableId,
@@ -33,7 +34,8 @@ fn resource_from(snapshot: review::RequirementResourceSnapshot) -> RequirementRe
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct CreateRequirementRequest {
-    pub actor: String,
+    #[serde(default)]
+    pub actor: ActorInput,
     pub id: StableId,
     pub statement: String,
     pub description: Option<String>,
@@ -59,7 +61,7 @@ scoped_write_operation!(
     |store, scope, request| {
         let snapshot = store.create_review_requirement_resource(
             review::CreateReviewRequirement {
-                actor: request.actor,
+                actor: review::write_actor::recorded_actor(request.actor),
                 origin: request.origin,
                 create: CreateRequirementInput {
                     scope_id: scope,
@@ -84,7 +86,8 @@ scoped_write_operation!(
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UpdateRequirementRequest {
-    pub actor: String,
+    #[serde(default)]
+    pub actor: ActorInput,
     pub expected_etag: String,
     pub declared_by: Option<String>,
     pub statement: Option<String>,
@@ -107,7 +110,7 @@ scoped_write_operation!(
     scope = none,
     |store, scope, request| {
         let snapshot = store.save_requirement_resource(review::SaveRequirement {
-                actor: request.actor,
+                actor: review::write_actor::recorded_actor(request.actor),
                 expected_etag: request.expected_etag,
                 relationships: request.relationships,
                 update: UpdateRequirementInput {
@@ -168,7 +171,7 @@ pub struct WithdrawRecordReviewRequest {
     pub scope_id: ScopeId,
     pub record_kind: provenance_core::NodeType,
     pub record_id: StableId,
-    pub actor: String,
+    pub actor: DispositionActor,
     pub proposal_id: StableId,
     pub declared_by: Option<String>,
     pub reason: Option<String>,
@@ -208,6 +211,7 @@ addressed_decision!(
 );
 
 #[cfg(test)]
+#[cfg(feature = "host")]
 #[path = "requirement_review_tests.rs"]
 mod requirement_review_tests;
 addressed_decision!(

@@ -1,4 +1,5 @@
 use super::{DiscussionAction, WriteDiscussion};
+use crate::state_store::MessageWrite;
 use crate::{
     canonical_digest,
     review::publication::with_record_state,
@@ -12,12 +13,10 @@ use provenance_core::{
 use provenance_macros::rule;
 
 pub(super) fn check_size(input: &WriteDiscussion) -> anyhow::Result<()> {
-    crate::write_error::ensure!(
-        RecordTooLarge,
-        canonical_digest::canonical_bytes(input)?.len() <= 1_048_576,
-        "Discussion request exceeds the operation byte budget"
-    );
-    Ok(())
+    crate::write_error::ensure_request_size(
+        canonical_digest::canonical_bytes(input)?.len(),
+        "Discussion",
+    )
 }
 
 /// The requested status already holds: the intent is met, so the write is a
@@ -143,6 +142,7 @@ impl StateStore {
                     scope_id: scope.clone(),
                     parent: input.parent.clone(),
                     role,
+                    actor: input.actor.clone(),
                     body,
                 })?;
                 (
@@ -160,8 +160,12 @@ impl StateStore {
                     .unwrap();
                 match action {
                     DiscussionAction::Reply { role, body, .. } => {
-                        let message =
-                            self.append_discussion_message(scope, &thread.id, role, body)?;
+                        let write = MessageWrite {
+                            role,
+                            actor: input.actor.clone(),
+                            body,
+                        };
+                        let message = self.append_discussion_message(scope, &thread.id, write)?;
                         (thread, Some(message), DiscussionStatus::Active)
                     }
                     DiscussionAction::SetStatus { status, .. } => (thread, None, status),

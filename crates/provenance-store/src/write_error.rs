@@ -1,9 +1,9 @@
 //! Source failures retain native diagnostics separately from the safe wire form.
-use crate::state_store::readers::StateLineInvalid;
 use crate::state_store::{
     ReconciledResource, StatementWriteError, TypedSpecDiagnostic, TypedSpecWriteError,
 };
 use provenance_core::protocol::failure::{InvalidInputReason, OperationFailure};
+use provenance_core::protocol::read_failure::UnparsableStateFile;
 use serde::Serialize;
 
 mod cause;
@@ -21,7 +21,10 @@ pub enum WriteFailure {
         field: Option<String>,
         reason: InvalidInputReason,
     },
-    AccessDenied,
+    AccessDenied {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
     AlreadyExists,
     InvalidCommitPin,
     ScopeMismatch,
@@ -61,6 +64,7 @@ pub enum WriteFailure {
     EnrolledRecordDeletionConflict {
         record_kind: provenance_core::NodeType,
         record_id: provenance_core::StableId,
+        message: String,
     },
     ClaimConflict {
         holder: String,
@@ -85,13 +89,29 @@ pub enum WriteFailure {
     AlreadyComplete,
     FileAccessDenied,
     FileUnavailable,
-    RecordTooLarge,
+    /// The write would store a row larger than the budget of its kind, or
+    /// the request is larger than the operation budget, so the write saved
+    /// nothing. `bytes` is the size and `limit` the budget; `record_id` names
+    /// the record when the size is the size of a stored row.
+    RecordTooLarge {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        record_id: Option<String>,
+        bytes: u64,
+        limit: u64,
+    },
     // `InvalidStateFile` has the same wire shape as the read failure of the
     // same name, so it carries no doc comment either.
     InvalidStateFile {
         file: String,
         line: u64,
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hint: Option<String>,
+    },
+    // `StateFileInUse` has the same wire shape as the read failure of the
+    // same name, so it carries no doc comment either.
+    StateFileInUse {
+        file: String,
     },
     /// A write failure of no known kind. `cause` is the display chain of the
     /// native error. A path below the repository in it is relative to the
@@ -111,10 +131,37 @@ impl WriteFailure {
         SourceFailure::wrap(Self::InvalidUpdate { message }, source)
     }
 
+    /// A `record_too_large` refusal of `bytes` over `limit`, for the record
+    /// `record_id` when the bytes are the bytes of its stored row.
+    pub(crate) fn record_too_large(record_id: Option<&str>, bytes: usize, limit: usize) -> Self {
+        let wide = |size: usize| u64::try_from(size).unwrap_or(u64::MAX);
+        Self::RecordTooLarge {
+            record_id: record_id.map(str::to_owned),
+            bytes: wide(bytes),
+            limit: wide(limit),
+        }
+    }
+
     pub(crate) fn invalid_field(field: &str) -> Self {
         Self::InvalidInput {
             field: Some(field.to_owned()),
             reason: InvalidInputReason::InvalidValue,
+        }
+    }
+
+    /// An `access_denied` refusal with no message, the same as
+    /// [`OperationFailure::access_denied`].
+    pub const fn access_denied() -> Self {
+        Self::AccessDenied { message: None }
+    }
+
+    /// Refuses a review decision or a withdrawal by an actor that the manifest
+    /// does not list, with the text of the core refusal as the next step.
+    #[provenance_macros::rule("rule_decision_refusal_names_reviewer_field")]
+    #[provenance_macros::rule("rule_withdrawal_refusal_is_access_denied")]
+    fn disposition_actor_refused(refusal: provenance_core::DispositionActorRefusal) -> Self {
+        Self::AccessDenied {
+            message: Some(refusal.to_string()),
         }
     }
 
@@ -131,8 +178,21 @@ impl WriteFailure {
     }
 }
 
-/// Every write request names the actor who makes it. A blank actor is a
-/// client fault, named as the decoder names body fields.
+/// The `invalid_state_file` write failure has the data of the read failure of
+/// the same name.
+impl From<&UnparsableStateFile> for WriteFailure {
+    fn from(state: &UnparsableStateFile) -> Self {
+        Self::InvalidStateFile {
+            file: state.file().to_owned(),
+            line: state.line(),
+            message: state.message().to_owned(),
+            hint: state.hint().map(str::to_owned),
+        }
+    }
+}
+
+/// A given actor that is blank is a client fault on `request.actor`, named as the decoder
+/// names body fields.
 #[provenance_macros::rule("rule_write_actor_required")]
 pub(crate) fn ensure_actor(actor: &str) -> anyhow::Result<()> {
     if actor.trim().is_empty() {
@@ -201,6 +261,11 @@ pub(crate) fn publish_failure(failure: crate::storage::PublishFailure) -> anyhow
     }
 }
 
+/// The error of a state file that a different process holds, which a read
+/// and a write both answer as `state_file_in_use`.
+#[cfg(feature = "host")]
+pub(crate) use crate::storage::local::StateFileInUse;
+
 const STATE_CHANGED: &str = "The stored state changed after this write read it, so the write saved nothing. Read the records again, then send the write again.";
 
 #[derive(Debug, thiserror::Error)]
@@ -231,11 +296,8 @@ impl WriteError {
         if let Some(error) = error.downcast_ref::<SourceFailure>() {
             return error.failure.clone();
         }
-        if error
-            .downcast_ref::<provenance_core::DispositionActorRefusal>()
-            .is_some()
-        {
-            return WriteFailure::AccessDenied;
+        if let Some(refusal) = error.downcast_ref::<provenance_core::DispositionActorRefusal>() {
+            return WriteFailure::disposition_actor_refused(*refusal);
         }
         if error
             .downcast_ref::<provenance_core::ApprovalEvidenceRequired>()
@@ -265,18 +327,21 @@ impl WriteError {
                 _ => WriteFailure::FileUnavailable,
             };
         }
-        StateLineInvalid::find(error).map_or_else(
-            || self.write_failed(),
-            |error| WriteFailure::InvalidStateFile {
-                file: error.file(),
-                line: error.line,
-                message: error.message.clone(),
-            },
-        )
+        #[cfg(feature = "host")]
+        if let Some(held) = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<StateFileInUse>())
+        {
+            return WriteFailure::StateFileInUse {
+                file: held.file.clone(),
+            };
+        }
+        UnparsableStateFile::find(error.as_ref())
+            .map_or_else(|| self.write_failed(), WriteFailure::from)
     }
     fn write_failed(&self) -> WriteFailure {
         WriteFailure::WriteFailed {
-            cause: failure_cause(&self.0),
+            cause: failure_cause(&self.0, native(&self.0)),
         }
     }
     /// The native cause chain of a failure of no known kind, with absolute
@@ -285,6 +350,14 @@ impl WriteError {
     pub fn unclassified_cause(&self) -> Option<String> {
         (self.common().is_none() && matches!(self.safe(), WriteFailure::WriteFailed { .. }))
             .then(|| format!("{:#}", native(&self.0)))
+    }
+    /// The cause of the wire answer for an error of no known kind, with each
+    /// path relative to the repository.
+    pub(crate) fn unclassified_message(&self) -> Option<String> {
+        match (self.common(), self.safe()) {
+            (None, WriteFailure::WriteFailed { cause }) => Some(cause),
+            _ => None,
+        }
     }
     /// A common refusal that a write raised, such as an unknown scope; it
     /// keeps its own kind and status, as a read does.
@@ -298,8 +371,8 @@ impl WriteError {
         }
         match self.safe() {
             WriteFailure::WriteFailed { .. } | WriteFailure::InvalidStateFile { .. } => 500,
-            WriteFailure::FileAccessDenied | WriteFailure::AccessDenied => 403,
-            WriteFailure::FileUnavailable => 503,
+            WriteFailure::FileAccessDenied | WriteFailure::AccessDenied { .. } => 403,
+            WriteFailure::FileUnavailable | WriteFailure::StateFileInUse { .. } => 503,
             WriteFailure::ResourceNotFound => 404,
             WriteFailure::RecordOwnershipConflict { .. }
             | WriteFailure::AlreadyExists
@@ -348,6 +421,21 @@ macro_rules! ensure {
     };
 }
 pub(crate) use ensure;
+
+/// The bytes of one write request.
+const REQUEST_BYTES: usize = 1_048_576;
+
+/// Refuses a write request whose serialized form uses more than the
+/// operation budget. `request` names the request in the native text.
+pub(crate) fn ensure_request_size(bytes: usize, request: &str) -> anyhow::Result<()> {
+    if bytes > REQUEST_BYTES {
+        return Err(crate::refusal::refuse!(
+            (WriteFailure::record_too_large(None, bytes, REQUEST_BYTES)),
+            "{request} request exceeds the operation byte budget"
+        ));
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod common_tests {

@@ -10,7 +10,9 @@ use provenance_porcelain::get::{
     Bounds, GetPort, Impact, Notify, PortFuture, ReadError, RecordResolution, Registration, Review,
     ReviewLink, Traversal, TraversalRequest, View, NO_REVIEW_HOST,
 };
-use provenance_store::operations::catalog::{self, Operation as _};
+use provenance_store::operations::catalog::{
+    self, CallFailure as _, HandlerFailure, Operation as _,
+};
 
 #[path = "shaping_read.rs"]
 mod shaping_read;
@@ -177,6 +179,16 @@ impl GetPort for HostGetPort {
                 response_metadata: Some(metadata),
             })
         })
+    }
+
+    /// The edit state comes from the record that resolve read, with the digest that a
+    /// guarded update checks.
+    fn edit(
+        &self,
+        record: &provenance_core::protocol::GraphNode,
+    ) -> Result<provenance_core::review::RequirementEditState, ReadError> {
+        provenance_store::review::edit_state(&record.clone().into())
+            .map_err(|error| ReadError::Operation(error.to_string()))
     }
 
     /// Returns the current decision, edit guard, and feedback for each record kind.
@@ -358,10 +370,10 @@ fn response_parts<R>(response: QueryResponse<R>) -> (R, ResponseMeta) {
     )
 }
 
-fn operation_error<E: std::error::Error>(
+fn operation_error<E: HandlerFailure>(
     error: &provenance_core::protocol::failure::OperationError<E>,
 ) -> ReadError {
-    ReadError::Operation(error.to_string())
+    ReadError::Operation(error.message())
 }
 
 pub(super) fn is_available(host: &crate::StatementHost) -> bool {

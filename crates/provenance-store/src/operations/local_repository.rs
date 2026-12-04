@@ -3,8 +3,9 @@ use crate::{
     operations::{
         catalog::{
             ContextResolver, ExecutionNeed, ExecutionNeeds, PreparedContext, PreparedRead,
-            PreparedRepository, PreparedScope, RequestedContext,
+            PreparedRepository, PreparedScope, ReadError, RequestedContext,
         },
+        read_operations::ReadOperations,
         read_policy::ReadPolicy,
     },
     repository::Repository,
@@ -13,11 +14,14 @@ use provenance_core::{
     protocol::failure::{InvalidInputReason, OperationFailure},
     ScopeId,
 };
+use std::sync::Arc;
 
 /// One opened repository bound under an alias, with its scope as the one grant.
 pub struct LocalRepository {
     repository: Repository,
     alias: String,
+    /// The read operations port, when the caller gave one.
+    reads: Option<Arc<dyn ReadOperations>>,
 }
 
 impl LocalRepository {
@@ -32,7 +36,28 @@ impl LocalRepository {
         Ok(Self {
             repository,
             alias: alias.to_owned(),
+            reads: None,
         })
+    }
+
+    /// This binding with `reads` as the port of its read operations. The
+    /// contract router sends each read operation of this binding to the
+    /// port.
+    #[must_use]
+    pub fn with_read_operations(self, reads: Arc<dyn ReadOperations>) -> Self {
+        Self {
+            reads: Some(reads),
+            ..self
+        }
+    }
+
+    /// The same repository under the same alias, with no port.
+    pub(crate) fn without_read_operations(&self) -> Self {
+        Self {
+            repository: self.repository.clone(),
+            alias: self.alias.clone(),
+            reads: None,
+        }
     }
 
     /// The bound alias.
@@ -45,13 +70,16 @@ impl LocalRepository {
         self.repository.scope()
     }
 
-    /// Read disposition actors from the repository bound at startup.
-    pub fn disposition_actor_ids(&self) -> Result<Vec<String>, OperationFailure> {
-        Ok(self
-            .repository
-            .manifest()
-            .map_err(|_| OperationFailure::Internal)?
-            .disposition_actor_ids)
+    /// The read operations port of this binding, if it has one.
+    pub fn read_operations(&self) -> Option<Arc<dyn ReadOperations>> {
+        self.reads.clone()
+    }
+
+    /// Read disposition actors from the repository bound at startup. A
+    /// manifest that does not parse gives the read failure of the manifest,
+    /// such as `invalid_state_file` with its line.
+    pub fn disposition_actor_ids(&self) -> Result<provenance_core::Reviewers, ReadError> {
+        Ok(self.repository.manifest()?.disposition_actor_ids)
     }
 
     /// The alias and scope compare that both resolver steps apply; no repository read.
@@ -64,23 +92,7 @@ impl LocalRepository {
             return Err(OperationFailure::UnknownTarget);
         }
         if scope.is_some_and(|scope| scope != self.scope().as_str()) {
-            return Err(OperationFailure::AccessDenied);
-        }
-        Ok(())
-    }
-
-    /// The manifest must still declare the bound scope.
-    fn check_scope(&self) -> Result<(), OperationFailure> {
-        let manifest = self
-            .repository
-            .manifest()
-            .map_err(|_| OperationFailure::Internal)?;
-        if !manifest
-            .scopes
-            .iter()
-            .any(|scope| &scope.id == self.scope())
-        {
-            return Err(OperationFailure::UnknownScope);
+            return Err(OperationFailure::access_denied());
         }
         Ok(())
     }
@@ -121,8 +133,6 @@ impl ContextResolver for LocalRepository {
                 requested_target: repository,
             }));
         }
-        // Validate the grant before recovery or projection access.
-        self.check_scope()?;
         if !needs.contains(&ExecutionNeed::ProjectionMaintenance) {
             return Ok(PreparedContext::for_scope(PreparedScope {
                 repository: self.repository.clone(),
@@ -139,16 +149,17 @@ impl ContextResolver for LocalRepository {
 }
 
 #[cfg(test)]
-mod tests {
+#[cfg(feature = "host")]
+pub(crate) mod tests {
     use super::*;
     use crate::layout::ProvenanceLayout;
     use provenance_core::{
         protocol::repository::{RepositoryContext, RepositoryScope, RepositoryTarget},
         Manifest, RepoPathPrefix,
     };
-    use provenance_macros::verifies;
 
-    fn repository() -> (tempfile::TempDir, LocalRepository) {
+    /// A repository with one scope `default`, bound under the alias `native`.
+    pub fn repository() -> (tempfile::TempDir, LocalRepository) {
         let dir = tempfile::tempdir().unwrap();
         let layout = ProvenanceLayout::new(dir.path().to_str().unwrap());
         std::fs::create_dir_all(layout.state_dir()).unwrap();
@@ -174,9 +185,12 @@ mod tests {
             "not a manifest",
         )
         .unwrap();
+        let refused = binding.disposition_actor_ids().unwrap_err();
         assert_eq!(
-            binding.disposition_actor_ids(),
-            Err(OperationFailure::Internal)
+            serde_json::to_value(refused).unwrap(),
+            serde_json::json!({"kind": "invalid_state_file", "file": "manifest.json", "line": 1,
+                "message": "expected ident",
+                "hint": provenance_core::protocol::read_failure::STATE_CORRECTIONS})
         );
 
         let other_alias = RequestedContext::Repository(RepositoryTarget {
@@ -192,7 +206,7 @@ mod tests {
         });
         assert_eq!(
             binding.authorize("write-discussion", &other_scope),
-            Err(OperationFailure::AccessDenied)
+            Err(OperationFailure::access_denied())
         );
         let bound = RequestedContext::Scoped(RepositoryContext {
             repository: "native".into(),
@@ -207,49 +221,5 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(Repository::open(dir.path(), "default").is_err());
         assert!(!dir.path().join(".provenance").exists());
-    }
-
-    /// The probe starts the host call while the publication holds its lock with the live
-    /// state moved away. The call must wait for the publication and not fail.
-    #[test]
-    #[verifies("rule_preparation_reads_published_state", examples)]
-    fn preparation_in_the_publication_gap_succeeds_after_the_publication() {
-        let (dir, binding) = repository();
-        let layout = ProvenanceLayout::new(dir.path().to_str().unwrap());
-        let reader = std::rc::Rc::new(std::cell::RefCell::new(None));
-        crate::test_probes::arm("state_after_backup_rename", {
-            let reader = reader.clone();
-            let mut binding = Some(binding);
-            move || {
-                let binding = binding.take().expect("one publication");
-                let (done, finished) = std::sync::mpsc::channel();
-                reader.replace(Some(std::thread::spawn(move || {
-                    let context = RequestedContext::Scoped(RepositoryContext {
-                        repository: "native".into(),
-                        scope: "default".into(),
-                        freshness: None,
-                    });
-                    let prepared = binding.prepare("search", context, &[]).map(|_| ());
-                    let _ = done.send(());
-                    prepared
-                })));
-                // A call that does not wait ends in the gap. A call that waits ends only
-                // after the publication, so this wait times out.
-                let _ = finished.recv_timeout(std::time::Duration::from_secs(1));
-                Ok(())
-            }
-        });
-        crate::publication::with_repository_publication(&layout, |held| {
-            crate::publication::with_staged_state(
-                held,
-                false,
-                crate::state_store::RecordStamp::ResolveFromRepository,
-                |_| Ok(()),
-            )
-        })
-        .unwrap();
-        crate::test_probes::disarm("state_after_backup_rename");
-        let reader = reader.take().expect("the publication reached the gap");
-        assert_eq!(reader.join().unwrap(), Ok(()));
     }
 }

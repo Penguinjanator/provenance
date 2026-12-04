@@ -2,8 +2,7 @@
 
 #[path = "support/modern_lifecycle.rs"]
 mod modern_lifecycle;
-#[path = "support/thread_record.rs"]
-mod thread_record;
+use crate::thread_record;
 
 use assert_cmd::Command;
 use modern_lifecycle::add_modern_lifecycle;
@@ -154,6 +153,7 @@ fn document_with_each_family() -> Value {
         "id": "message_a",
         "thread_id": "thread_a",
         "role": "user",
+        "actor": "agent",
         "body": "The policy asks for the record.",
         "created_at": 1
     }]);

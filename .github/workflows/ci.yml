@@ -539,7 +539,7 @@ jobs:
           CARGO_HTTP_CHECK_REVOKE: ${{ runner.os == 'Windows' && 'false' || 'true' }}
         run: sfw cargo fetch --locked
       - name: Install nextest
-        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: nextest@0.9.143
       # The review notify tests queue messages into a real Codex thread on Linux only.
@@ -575,7 +575,7 @@ jobs:
       # On a pull request it builds and runs only the selected tests.
       - name: Install pinned coverage tool
         if: runner.os == 'Linux'
-        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: cargo-llvm-cov@0.9.1
       - name: Test concurrently with coverage
@@ -741,7 +741,7 @@ jobs:
       - name: Fetch crates through Socket Firewall
         run: sfw cargo fetch --locked
       - name: Install nextest
-        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: nextest@0.9.143
       - name: Install Codex for the review notify tests
@@ -865,7 +865,7 @@ jobs:
       - name: Fetch crates through Socket Firewall
         run: sfw cargo fetch --locked
       - name: Install nextest
-        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: nextest@0.9.143
       - name: Test compile-time refusals
@@ -915,7 +915,7 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy, rustfmt
       - name: Install pinned CRAP tool
-        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: cargo-crap@0.5.0
       - name: Test the gate with native cargo-crap fixtures
@@ -1285,7 +1285,7 @@ jobs:
           fixture_repo="$PWD/examples/rust-sdk"
           target/debug/provenance init --path "$fixture_repo" --scope default --path-prefix .
           (cd examples/rust-sdk && sfw cargo fetch --locked)
-          (cd examples/rust-sdk && PROVENANCE_REPO="$fixture_repo" cargo run --bin apply)
+          (cd examples/rust-sdk && PROVENANCE_REPO="$fixture_repo" cargo run --example apply)
           (cd examples/rust-sdk && \
             PROVENANCE_REPO="$fixture_repo" \
             PROVENANCE_VERIFICATION_OWNER="ci://rust-example" \
@@ -1301,6 +1301,16 @@ jobs:
           target/debug/provenance api verification-bindings \
             --repo "$fixture_repo" --scope default --query "rule=$rule_id" --format json \
             | jq -e '.data.items | length == 1 and .[0].file == "tests/share_links.rs"'
+      - name: Check the application has no Provenance crate
+        shell: bash
+        run: |
+          normal_tree=$(cd examples/rust-sdk && cargo tree --locked --offline -e normal --prefix none)
+          printf '%s\n' "$normal_tree"
+          # The first line is the example package, whose path holds the repository name.
+          if tail -n +2 <<<"$normal_tree" | grep -q provenance; then
+            echo "examples/rust-sdk has a Provenance crate in its normal dependencies" >&2
+            exit 1
+          fi
 
   typescript-sdk:
     timeout-minutes: 20
@@ -1387,6 +1397,8 @@ jobs:
           target/debug/provenance api verification-bindings \
             --repo "$fixture_repo" --scope default --query "rule=$rule_id" --format json \
             | jq -e '.data.items | length == 1 and .[0].file == "dist/share-links.test.js"'
+      - name: Load the application from an install without development dependencies
+        run: npm run test:production --prefix examples/typescript-sdk
 
   # One job, six managers: each smoke is seconds long, and six matrix legs
   # cost six runners to save one check row.
@@ -1410,7 +1422,7 @@ jobs:
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: 2.9.3
-      - uses: nubjs/setup-nub@c7b970ec04655a2f0a111cd436cc182a3b660e7a # v0.6.0
+      - uses: nubjs/setup-nub@8c7bade1432a9acf9a7ad169aa7288713d046161 # v0.6.2
         with:
           nub-version: 0.7.5
       - name: Enable Corepack package managers
@@ -1805,6 +1817,14 @@ jobs:
         env:
           TARGET: ${{ steps.kernel.outputs.target }}
         run: cargo check --locked -p provenance-store --target "$TARGET" --features test-fixture
+      - name: Test the read operations on memory without host
+        # Natively, over memory storage and an SQLite read database in memory
+        # behind the contract wrapper, which the test catches up as an
+        # embedder does. The history operations read the commits of the
+        # history contract's memory adapter.
+        run: >-
+          cargo test --locked -p provenance-store --features test-fixture
+          --test read_operations_on_memory
 
   # The one status the branch ruleset requires. Conditional jobs skip when a
   # pull request leaves their inputs untouched, and a skipped matrix job never

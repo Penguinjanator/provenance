@@ -2,12 +2,12 @@
 //! write, over the memory adapter: each gives its own kind, the storage
 //! receives no write set, and the runs cache does not change.
 
-#[path = "support/memory.rs"]
-mod memory;
+use crate::memory;
 
 use memory::{
     begin_input, key, open_review, verification_repository, FixedClock, Recorded, REVIEWS,
 };
+use provenance_core::protocol::read_failure::STATE_CORRECTIONS;
 use provenance_macros::verifies;
 use provenance_store::operations::{begin_verification, complete_verification};
 use provenance_store::repository::Repository;
@@ -21,7 +21,10 @@ use std::sync::Arc;
 const BINDINGS: &str = "scopes/default/verifications/binding.jsonl";
 const RUNS: &str = ".provenance/cache/scopes/default/verification-runs.jsonl";
 /// The `file` value of an answer for a line of the runs cache.
-const RUNS_FILE: &str = "verification-runs.jsonl";
+/// The runs cache below the root of the store. The store gives the root, so a
+/// repository with its state in memory names the file as a repository on disk
+/// does.
+const RUNS_FILE: &str = ".provenance/cache/scopes/default/verification-runs.jsonl";
 const BAD_LINE: &[u8] = b"{not json\n";
 
 /// A memory repository with an open review of `rule_expiry`, whose state
@@ -83,9 +86,20 @@ impl Start {
     }
 }
 
-fn invalid_line(file: &str) -> Value {
+/// The refusal of the first line of the state file `file`, with the steps
+/// that correct the state.
+fn invalid_state_line(file: &str) -> Value {
     json!({
         "kind": "invalid_state_file", "file": file, "line": 1,
+        "message": "key must be a string", "hint": STATE_CORRECTIONS
+    })
+}
+
+/// The refusal of the first line of the runs cache. The cache is not state,
+/// so the refusal has no hint.
+fn invalid_cache_line() -> Value {
+    json!({
+        "kind": "invalid_state_file", "file": RUNS_FILE, "line": 1,
         "message": "key must be a string"
     })
 }
@@ -112,7 +126,7 @@ fn a_bad_line_of_the_bindings_shard_is_refused_before_any_write() {
 
     let refusal = start.refusal(begin_input());
 
-    assert_eq!(refusal, (invalid_line(BINDINGS), 500, 0, None));
+    assert_eq!(refusal, (invalid_state_line(BINDINGS), 500, 0, None));
 }
 
 // The Rule covers the answer. No Rule states the order of the refusals of
@@ -124,7 +138,7 @@ fn a_bad_line_of_the_reviews_shard_is_refused_before_any_write() {
 
     let refusal = start.refusal(begin_input());
 
-    assert_eq!(refusal, (invalid_line(REVIEWS), 500, 0, None));
+    assert_eq!(refusal, (invalid_state_line(REVIEWS), 500, 0, None));
 }
 
 /// A start whose runs cache has a bad first line.
@@ -147,7 +161,7 @@ fn a_bad_line_of_the_runs_cache_is_refused_before_any_write() {
 
     assert_eq!(
         refusal,
-        (invalid_line(RUNS_FILE), 500, 0, Some(BAD_LINE.to_vec()))
+        (invalid_cache_line(), 500, 0, Some(BAD_LINE.to_vec()))
     );
 }
 
@@ -161,6 +175,6 @@ fn a_completion_gives_the_same_answer_for_a_bad_line_of_the_runs_cache() {
 
     assert_eq!(
         refusal,
-        (invalid_line(RUNS_FILE), 500, 0, Some(BAD_LINE.to_vec()))
+        (invalid_cache_line(), 500, 0, Some(BAD_LINE.to_vec()))
     );
 }

@@ -16,7 +16,7 @@ fn swarm_backtrace_land_schema() -> serde_json::Value {
 const SWARM_BACKTRACE_LAND_FIELDS: &[Field] = &[
     Field::text("run_dir")
         .required()
-        .doc("The swarm run directory: its extractors, refuters, contributions, and merge output."),
+        .doc("The swarm run directory: the .json files in its extractors, refuters, and contributions directories, and the merge output in merge/merged.json."),
     Field::switch("replace")
         .doc("Replace the generated records that an earlier landing of this run wrote."),
 ];
@@ -25,7 +25,7 @@ pub(super) const fn declaration(command: GraphCommand) -> Declaration {
     match command {
         GraphCommand::SwarmBacktraceLand => Declaration::named(
             "swarm-backtrace land",
-            "Add the results of one swarm backtrace run to the graph as proposals",
+            "Add the results of one swarm backtrace run to the graph as proposals.",
             Fields::new(SWARM_BACKTRACE_LAND_FIELDS, swarm_backtrace_land_schema),
         )
         .bound(),

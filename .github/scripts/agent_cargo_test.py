@@ -170,11 +170,24 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 """
 
 
-def run(*args, cwd, env=None):
+def run(*args, cwd, env=None, timeout=None):
     # Cases that load the shim as a module must not write bytecode next to it:
     # the shim refuses a snapshot when the worktree has an untracked file.
     env = {**(os.environ if env is None else env), "PYTHONDONTWRITEBYTECODE": "1"}
-    return subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, check=False)
+    return subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, check=False, timeout=timeout)
+
+
+# A wrapper in the style of a cmdcache shim: it runs the first cargo on PATH
+# that is not in its own directory, and gives the full PATH to that cargo.
+FIRST_CARGO_ON_PATH = """#!/bin/sh
+own=$(dirname "$0")
+IFS=:
+for directory in $PATH; do
+  [ "$directory" = "$own" ] && continue
+  [ -x "$directory/cargo" ] && exec "$directory/cargo" "$@"
+done
+exit 127
+"""
 
 
 class AgentCargoTest(unittest.TestCase):
@@ -213,6 +226,8 @@ class AgentCargoTest(unittest.TestCase):
         fake_cargo.chmod(0o755)
 
         self.env = os.environ.copy()
+        self.env.pop("CARGO", None)
+        self.env.pop("PROVENANCE_AGENT_CARGO_NATIVE", None)
         self.env.update(
             {
                 "PATH": str(self.bin) + os.pathsep + self.env.get("PATH", ""),
@@ -231,8 +246,8 @@ class AgentCargoTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
 
-    def cargo(self, *args, env=None, cwd=None):
-        return run(sys.executable, str(WRAPPER), *args, cwd=cwd or self.repo, env=env or self.env)
+    def cargo(self, *args, env=None, cwd=None, timeout=None):
+        return run(sys.executable, str(WRAPPER), *args, cwd=cwd or self.repo, env=env or self.env, timeout=timeout)
 
     def cargo_with_clock(self, *args, env=None):
         return run(sys.executable, "-c", CLOCK, str(WRAPPER), *args, cwd=self.repo, env=env or self.env)
@@ -320,6 +335,50 @@ class AgentCargoTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(Path(result.stdout.strip()), self.bin / "cargo")
+
+    def wrapper_bin(self, name, text):
+        directory = self.root / name
+        directory.mkdir(parents=True)
+        cargo = directory / "cargo"
+        cargo.write_text(text)
+        cargo.chmod(0o755)
+        return directory
+
+    def test_native_cargo_skips_a_cmdcache_shim_and_a_shim_copy(self):
+        copy = self.root / "copybin"
+        copy.mkdir()
+        shutil.copy2(WRAPPER, copy / "cargo")
+        cmdcache = self.wrapper_bin("cmdcache/shims", FIRST_CARGO_ON_PATH)
+        env = {**self.env, "PATH": os.pathsep.join([str(copy), str(cmdcache), self.env["PATH"]])}
+
+        result = self.cargo("metadata", env=env, timeout=30)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("LOCAL metadata", result.stdout)
+
+    def test_unknown_wrapper_that_runs_the_shim_again_stops_with_an_error(self):
+        wrapper = self.wrapper_bin("otherbin", f'#!/bin/sh\nexec {sys.executable} {WRAPPER} "$@"\n')
+        env = {**self.env, "PATH": str(wrapper) + os.pathsep + self.env["PATH"]}
+
+        result = self.cargo("metadata", env=env, timeout=30)
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("ran the agent shim again", result.stderr)
+        self.assertNotIn("LOCAL", result.stdout)
+
+    def test_cargo_that_native_cargo_runs_can_use_the_shim_again(self):
+        # Native cargo sets CARGO for the processes that it starts.
+        native = self.wrapper_bin(
+            "nativebin",
+            f'#!/bin/sh\necho LOCAL "$@"\n[ -n "$NESTED" ] && exit 0\n'
+            f'NESTED=1 CARGO="$0" exec {sys.executable} {WRAPPER} fmt\n',
+        )
+        env = {**self.env, "PATH": str(native) + os.pathsep + self.env["PATH"]}
+
+        result = self.cargo("metadata", env=env, timeout=30)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["LOCAL metadata", "LOCAL fmt"])
 
     def test_package_specific_test_runs_remotely_with_exact_arguments(self):
         result = self.cargo("test", "-p", "provenance-cli", "--", "--nocapture")

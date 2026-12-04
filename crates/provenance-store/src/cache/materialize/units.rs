@@ -4,7 +4,8 @@
 //! A scope unit is the keys below the scope's directory; the global unit is
 //! every other key. A catch-up hashes the view that its pass parses. A read
 //! with no lock hashes the files at the same keys, so a stray file under
-//! `state/` moves no digest. A unit digest frames each key and the digest
+//! `state/` moves no digest; over storage that is not a folder it hashes one
+//! view of the storage. A unit digest frames each key and the digest
 //! of its content bytes in key order, so two shards that share a basename
 //! cannot swap contents unnoticed. The stored digest frames each key and
 //! its exact bytes.
@@ -16,9 +17,8 @@ pub(super) use files::{files_read, FileDigest, UnitRead};
 
 use crate::storage::StateView;
 
-use anyhow::Context;
 use camino::{Utf8Path, Utf8PathBuf};
-use provenance_core::{Manifest, ScopeId};
+use provenance_core::ScopeId;
 use std::collections::BTreeMap;
 
 /// One hash unit. `name` is the key of its digest row.
@@ -53,15 +53,14 @@ impl Unit {
 
 /// Reads scope ids without the publication lock.
 ///
-/// A manifest write renames the old file away before it renames the new one
-/// into place, so an unlocked reader sees one complete version or, for the
-/// width of those two renames, no file at all. A missing file is retried
-/// rather than refused; the bytes a read returns are always one whole version.
+/// A write installs a new manifest with one rename onto the old file, so an
+/// unlocked reader sees one complete version. A missing file is read again a
+/// few times before the read refuses it; the bytes a read returns are always
+/// one whole version.
 pub fn scope_ids(state_dir: &Utf8Path) -> anyhow::Result<Vec<ScopeId>> {
     let path = state_dir.join("manifest.json");
     let bytes = read_through_rename(&path)?;
-    let manifest: Manifest =
-        serde_json::from_slice(&bytes).with_context(|| format!("parse manifest {path}"))?;
+    let manifest = crate::state_store::parse_manifest(&path, &bytes)?;
     Ok(manifest.scopes.into_iter().map(|scope| scope.id).collect())
 }
 
@@ -98,6 +97,28 @@ pub fn units_for(scopes: &[ScopeId]) -> Vec<Unit> {
     units
 }
 
+/// The stored digest of each unit of `view`, by unit name, in the order of
+/// [`units_for`]. The units are the ones that the manifest of `view` names;
+/// `path` is the manifest file that a refusal gives.
+pub fn view_stored_digests(
+    path: &Utf8Path,
+    view: &StateView,
+) -> anyhow::Result<Vec<(String, String)>> {
+    let manifest = crate::storage::StateKey::new("manifest.json")?;
+    let bytes = view
+        .get(&manifest)
+        .ok_or_else(|| crate::refusal::fault!("the canonical state has no manifest"))?;
+    let manifest = crate::state_store::parse_manifest(path, bytes)?;
+    let scopes: Vec<ScopeId> = manifest.scopes.into_iter().map(|scope| scope.id).collect();
+    Ok(units_for(&scopes)
+        .into_iter()
+        .map(|unit| {
+            let stored = UnitBytes::of_view(view, &unit).stored;
+            (unit.name(), stored)
+        })
+        .collect())
+}
+
 /// The digest of one unit's canonical bytes under `state_dir`, read from
 /// the files with no lock.
 pub fn unit_digest(state_dir: &Utf8Path, unit: &Unit) -> Result<String, UnitHashError> {
@@ -106,7 +127,7 @@ pub fn unit_digest(state_dir: &Utf8Path, unit: &Unit) -> Result<String, UnitHash
 
 /// The digest of the exact stored bytes in one unit, read from the files
 /// with no lock.
-#[cfg_attr(not(feature = "host"), allow(dead_code))]
+#[cfg(feature = "host")]
 pub fn unit_stored_digest(state_dir: &Utf8Path, unit: &Unit) -> Result<String, UnitHashError> {
     Ok(read_unit(state_dir, unit, |_, _| {})?.bytes().stored)
 }

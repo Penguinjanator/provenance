@@ -4,19 +4,30 @@
 //! write of the read database, drops the guard, and reads on the same open
 //! of the database. When the pass fails and the database holds a revision,
 //! the read goes on at the stored serial with the policy word
-//! `catch_up_failed` and the error text beside the answer. `annotate_only`
+//! `catch_up_failed` and the error text beside the answer; a read that
+//! needs a current answer refuses with that error instead. `annotate_only`
 //! takes no guard and refuses an absent database. `refuse_stale` hashes
 //! canonical units and refuses any digest change. The read database owns
 //! the connection through its completion, so no step decides how a
 //! connection closes.
+//!
+//! Without `host` a read takes no publication guard and never writes the
+//! read database: the embedder catches the database up after each of its
+//! publishes ([`catch_up_in_publish`]). A `catch_up` read then answers as
+//! an `annotate_only` read does, and its stamp says `annotate_only`.
+//!
+//! [`catch_up_in_publish`]: crate::cache::catch_up_in_publish
 
-use super::{ReadContext, ReadFuture, ReadRefusal, ReadSnapshot};
+use super::{CatchUpFailed, NoRevisionCause, ReadContext, ReadFuture, ReadRefusal, ReadSnapshot};
+#[cfg(feature = "host")]
 use crate::cache::catch_up_work;
 use crate::current_schema::{self, Compatibility};
 use crate::layout::ProvenanceLayout;
 use crate::operations::read_policy::FreshnessPolicy;
 use crate::operations::stamp;
-use crate::publication::{publication_guard, PublicationGuard};
+#[cfg(feature = "host")]
+use crate::publication::publication_guard;
+use crate::publication::PublicationGuard;
 use crate::read_database::{ReadDatabase, ReadWork, SqlColumns, Transaction, Unopened};
 use crate::repository::Repository;
 use provenance_core::protocol::{Stamp, StampPolicy, Stamped};
@@ -25,20 +36,55 @@ use provenance_macros::rule;
 pub(super) struct Freshness {
     pub(super) check: Check,
     pub(super) policy: StampPolicy,
-    pub(super) error: Option<String>,
+    /// The error of a failed catch-up.
+    pub(super) failure: Option<anyhow::Error>,
+}
+
+/// A read that completed: the result of its operation, its stamp, and the
+/// error of a failed catch-up when the read answered at the stored serial.
+pub(super) struct Completed<R> {
+    result: anyhow::Result<R>,
+    stamp: Stamp,
+    failure: Option<anyhow::Error>,
+}
+
+impl<R> Completed<R> {
+    /// The answer, with the text of a failed catch-up beside it.
+    pub(super) fn answer(self) -> anyhow::Result<Stamped<R>> {
+        Ok(Stamped {
+            result: self.result?,
+            stamp: self.stamp,
+            freshness_error: self.failure.map(|failure| format!("{failure:#}")),
+        })
+    }
+
+    /// The answer of a read that needs a current answer. A failed catch-up
+    /// refuses with [`CatchUpFailed`], before an error of the operation.
+    pub(super) fn current(mut self) -> anyhow::Result<Stamped<R>> {
+        if let Some(failure) = self.failure.take() {
+            return Err(CatchUpFailed(failure).into());
+        }
+        self.answer()
+    }
 }
 
 /// What the read checks in its transaction before it opens the snapshot.
 pub(super) enum Check {
     /// A catch-up pass under this guard, in a write just before the read.
+    #[cfg(feature = "host")]
     CatchUp(PublicationGuard),
     /// Nothing: the catch-up failed.
+    #[cfg(feature = "host")]
     None,
     /// The schema, under `annotate_only`.
     Schema,
-    /// The schema and the canonical digests, under `refuse_stale`. The
-    /// guard, when the read has one, is held until the digests are hashed.
-    Stale(Option<PublicationGuard>),
+    /// The schema and the canonical digests, under `refuse_stale`, hashed
+    /// `passes` times. The guard, when the read has one, is held until the
+    /// digests are hashed.
+    Stale {
+        guard: Option<PublicationGuard>,
+        passes: usize,
+    },
 }
 
 /// The operation of one read, and the answer that its work leaves.
@@ -56,19 +102,14 @@ where
 {
     /// The work of the read: the check, the pinned snapshot, the operation
     /// and the stamp.
-    fn work<'a>(
-        &'a mut self,
-        check: Check,
-        policy: StampPolicy,
-        because: Option<&'a str>,
-    ) -> ReadWork<'a> {
+    fn work(&mut self, check: Check, policy: StampPolicy) -> ReadWork<'_> {
         Box::new(move |transaction| {
             Box::pin(async move {
                 let run = self
                     .run
                     .take()
                     .ok_or_else(|| crate::refusal::fault!("a read runs its operation once"))?;
-                let snapshot = open_snapshot(transaction, check, self.repository, because).await?;
+                let snapshot = open_snapshot(transaction, check, self.repository).await?;
                 let context =
                     ReadContext::new(snapshot, self.repository.clone(), self.scan_limit, policy);
                 let result = run(&context).await;
@@ -89,12 +130,7 @@ impl Freshness {
         repository: &Repository,
         scan_limit: usize,
         run: impl for<'c> FnOnce(&'c ReadContext) -> ReadFuture<'c, R> + Send,
-    ) -> anyhow::Result<Stamped<R>> {
-        let Self {
-            check,
-            policy,
-            error,
-        } = self;
+    ) -> anyhow::Result<Completed<R>> {
         let database = repository.read_database()?;
         let mut reading = Reading {
             repository,
@@ -102,44 +138,51 @@ impl Freshness {
             run: Some(run),
             answer: None,
         };
-        let (policy, error, outcome) = match check {
+        let failure = match self.check {
+            #[cfg(feature = "host")]
             Check::CatchUp(guard) => match catch_up(guard, database, &mut reading).await {
-                Ok(outcome) => (policy, None, outcome),
-                Err(failure) => {
-                    let Self {
-                        check,
-                        policy,
-                        error,
-                    } = stored(&failure);
-                    let outcome = database
-                        .read(reading.work(check, policy, error.as_deref()))
-                        .await;
-                    (policy, error, outcome)
+                Ok(outcome) => {
+                    outcome.map_err(|failure| {
+                        unopened(repository.layout(), self.policy, None, failure)
+                    })?;
+                    None
                 }
+                Err(error) => stored(error).read(database, &mut reading).await?,
             },
-            check => {
-                let outcome = database
-                    .read(reading.work(check, policy, error.as_deref()))
-                    .await;
-                (policy, error, outcome)
-            }
+            check => Self { check, ..self }.read(database, &mut reading).await?,
         };
-        if let Err(failure) = outcome {
-            return Err(unopened(
-                repository.layout(),
-                policy,
-                error.as_deref(),
-                failure,
-            ));
-        }
         let (result, stamp) = reading.answer.ok_or_else(|| {
             crate::refusal::fault!("the read database ended a read without its work")
         })?;
-        Ok(Stamped {
-            result: result?,
+        Ok(Completed {
+            result,
             stamp,
-            freshness_error: error,
+            failure,
         })
+    }
+
+    /// Runs the work of `reading` on the snapshot that the check opens, and
+    /// gives back the error of a failed catch-up. A database that did not
+    /// open refuses as [`unopened`] says.
+    async fn read<R, F>(
+        self,
+        database: &dyn ReadDatabase,
+        reading: &mut Reading<'_, R, F>,
+    ) -> anyhow::Result<Option<anyhow::Error>>
+    where
+        R: Send,
+        F: for<'c> FnOnce(&'c ReadContext) -> ReadFuture<'c, R> + Send,
+    {
+        let Self {
+            check,
+            policy,
+            failure,
+        } = self;
+        let repository = reading.repository;
+        match database.read(reading.work(check, policy)).await {
+            Ok(()) => Ok(failure),
+            Err(outcome) => Err(unopened(repository.layout(), policy, failure, outcome)),
+        }
     }
 }
 
@@ -148,19 +191,16 @@ async fn open_snapshot(
     mut transaction: Transaction,
     check: Check,
     repository: &Repository,
-    because: Option<&str>,
 ) -> anyhow::Result<ReadSnapshot> {
     let layout = repository.layout();
     match check {
+        #[cfg(feature = "host")]
         Check::CatchUp(_) | Check::None => {}
         Check::Schema => {
             ensure_current_schema(&mut transaction, layout).await?;
         }
-        Check::Stale(guard) => {
-            let repeat_hash = guard.is_none();
-            let snapshot =
-                super::refuse_stale::check(transaction, layout, repository.scope(), repeat_hash)
-                    .await;
+        Check::Stale { guard, passes } => {
+            let snapshot = super::refuse_stale::check(transaction, repository, passes).await;
             drop(guard);
             let snapshot = snapshot?;
             crate::test_probes::at("refuse_stale_after_hash")?;
@@ -169,31 +209,32 @@ async fn open_snapshot(
     }
     ReadSnapshot::open(transaction, repository.scope())
         .await?
-        .ok_or_else(|| {
-            ReadRefusal::NoProjection {
-                database: layout.cache_db_path(),
-                because: because.map_or_default(|error| format!(" (catch-up failed: {error})")),
-            }
-            .into()
-        })
+        .ok_or_else(|| ReadRefusal::NoProjection { cause: None }.into())
 }
 
-/// The refusal of a read whose database did not open. Any other failure,
-/// such as a transaction that did not begin, is the failure of the read.
+/// The refusal of a read that found no stored revision or whose database did
+/// not open. The error `caught_up` of a failed catch-up is the cause of each
+/// such refusal. Any other failure, such as a transaction that did not begin,
+/// is the failure of the read.
 fn unopened(
     layout: &ProvenanceLayout,
     policy: StampPolicy,
-    because: Option<&str>,
-    failure: anyhow::Error,
+    caught_up: Option<anyhow::Error>,
+    outcome: anyhow::Error,
 ) -> anyhow::Error {
-    let cause = match Unopened::cause(failure) {
+    let caught_up = caught_up.map(|error| NoRevisionCause::CatchUp(located(layout, error)));
+    let cause = match Unopened::cause(outcome) {
         Ok(cause) => cause,
-        Err(failure) => return failure,
+        Err(mut outcome) => {
+            if let Some(ReadRefusal::NoProjection { cause, .. }) = outcome.downcast_mut() {
+                *cause = caught_up;
+            }
+            return outcome;
+        }
     };
-    match (policy, because) {
-        (StampPolicy::CatchUpFailed, Some(text)) => ReadRefusal::NoProjection {
-            database: layout.cache_db_path(),
-            because: format!(" (catch-up failed: {text})"),
+    match (policy, caught_up) {
+        (StampPolicy::CatchUpFailed, Some(caught_up)) => ReadRefusal::NoProjection {
+            cause: Some(caught_up),
         }
         .into(),
         (StampPolicy::AnnotateOnly | StampPolicy::RefuseStale, _) => no_projection(layout, &cause),
@@ -206,20 +247,39 @@ pub(super) async fn run(
     policy: FreshnessPolicy,
 ) -> anyhow::Result<Freshness> {
     match policy {
-        FreshnessPolicy::CatchUp => Ok(match publication_guard(repository).await {
-            Ok(guard) => Freshness {
-                check: Check::CatchUp(guard),
-                policy: StampPolicy::CatchUp,
-                error: None,
-            },
-            Err(error) => stored(&error),
-        }),
-        FreshnessPolicy::AnnotateOnly => Ok(Freshness {
-            check: Check::Schema,
-            policy: StampPolicy::AnnotateOnly,
-            error: None,
-        }),
+        FreshnessPolicy::CatchUp => {
+            // A read whose pass finds the catch-up claim held, as by a pass
+            // of `catch_up_in_publish`, answers as a read whose catch-up
+            // failed.
+            #[cfg(feature = "host")]
+            let freshness = match publication_guard(repository)
+                .await
+                .and_then(|guard| guard.for_pass().map_err(anyhow::Error::from))
+            {
+                Ok(guard) => Freshness {
+                    check: Check::CatchUp(guard),
+                    policy: StampPolicy::CatchUp,
+                    failure: None,
+                },
+                Err(error) => stored(error),
+            };
+            // No catch-up runs without `host`, so the read is an
+            // `annotate_only` read and its stamp says so.
+            #[cfg(not(feature = "host"))]
+            let freshness = annotate_only();
+            Ok(freshness)
+        }
+        FreshnessPolicy::AnnotateOnly => Ok(annotate_only()),
         FreshnessPolicy::RefuseStale => super::refuse_stale::run(repository).await,
+    }
+}
+
+/// A read at the stored serial with no freshness step but the schema check.
+const fn annotate_only() -> Freshness {
+    Freshness {
+        check: Check::Schema,
+        policy: StampPolicy::AnnotateOnly,
+        failure: None,
     }
 }
 
@@ -234,6 +294,7 @@ pub(super) async fn run(
 /// the freshness step, even when the pass gave its report; an error after
 /// it is the error of the read.
 #[rule("rule_read_holds_guard_for_freshness_only")]
+#[cfg(feature = "host")]
 async fn catch_up<R, F>(
     guard: PublicationGuard,
     database: &dyn ReadDatabase,
@@ -248,7 +309,7 @@ where
     let outcome = database
         .write_then_read(
             catch_up_work(&mut guard, &mut report, database.max_bound_values()),
-            reading.work(Check::None, StampPolicy::CatchUp, None),
+            reading.work(Check::None, StampPolicy::CatchUp),
         )
         .await;
     drop(guard);
@@ -260,11 +321,12 @@ where
 /// `-shm` file cannot be created, so the database opens as an immutable
 /// image.
 #[rule("rule_failed_freshness_answers_at_stored_serial")]
-fn stored(error: &anyhow::Error) -> Freshness {
+#[cfg(feature = "host")]
+const fn stored(error: anyhow::Error) -> Freshness {
     Freshness {
         check: Check::None,
         policy: StampPolicy::CatchUpFailed,
-        error: Some(format!("{error:#}")),
+        failure: Some(error),
     }
 }
 
@@ -305,10 +367,42 @@ pub(super) async fn ensure_current_schema(
     Ok(())
 }
 
-pub(super) fn no_projection(layout: &ProvenanceLayout, error: &anyhow::Error) -> anyhow::Error {
-    ReadRefusal::NoProjection {
-        database: layout.cache_db_path(),
-        because: format!(" ({error:#})"),
-    }
-    .into()
+/// The refusal of a read whose database did not open with `error`. A
+/// database file that does not exist is [`NoRevisionCause::Absent`].
+fn no_projection(layout: &ProvenanceLayout, error: &anyhow::Error) -> anyhow::Error {
+    let absent = std::fs::symlink_metadata(layout.cache_db_path())
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+    let error = located(layout, once(error));
+    let cause = if absent {
+        NoRevisionCause::Absent(error)
+    } else {
+        NoRevisionCause::Unopened(error)
+    };
+    ReadRefusal::NoProjection { cause: Some(cause) }.into()
+}
+
+/// The display chain of a read database error, with each cause whose text
+/// already ends the chain left out. An error of the database gives the text
+/// of its source in its own text, so that the chain gives that text one time.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct DatabaseError(String);
+
+/// The [`DatabaseError`] of `error`.
+fn once(error: &anyhow::Error) -> anyhow::Error {
+    let text = error.chain().fold(String::new(), |text, cause| {
+        let cause = cause.to_string();
+        match text.as_str() {
+            "" => cause,
+            shown if shown.ends_with(&cause) => text,
+            _ => format!("{text}: {cause}"),
+        }
+    });
+    DatabaseError(text).into()
+}
+
+/// `error` with the root of the repository of `layout`, so that its text
+/// gives each path relative to the repository.
+fn located(layout: &ProvenanceLayout, error: anyhow::Error) -> anyhow::Error {
+    crate::write_error::in_repository(layout.root().as_std_path(), error)
 }

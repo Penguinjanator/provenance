@@ -292,8 +292,10 @@ The host reserves `/review-config` for authenticated runtime configuration:
 ```
 
 The host reads `dispositionActorIds` from the repository manifest for each
-authenticated request. It keeps the manifest order. If the manifest has no
-configured disposition actors, this field is an empty list. The response does
+authenticated request. It gives the IDs of the `human` entries of the manifest
+field `disposition_actor_ids`, because the page decides as a person. It keeps
+the manifest order. If the manifest has no `human` entry, this field is an
+empty list. The response does
 not contain the bearer credential.
 
 `reviewer` identifies the person who runs the host. The host reads it from Git
@@ -307,9 +309,20 @@ this key in their own Git configuration, for example with
 value is the Git identity: `user.email`, else `user.name`, converted to an actor
 ID as `provenance init` does. If neither gives a value, the response does not
 contain `reviewer`. `reviewer.allowed` is `true` when `actorId` is in
-`dispositionActorIds`, and `false` when it is not. The identity is the
-statement of the person. It is not proof. A disposition write from an actor
-that is not in `dispositionActorIds` gets 403 `access_denied`, as before.
+`dispositionActorIds`, and `false` when it is not. The page sends a decision
+with the actor `{"identity_type":"human","id":actorId}`, and a withdrawal must
+send the same actor object: a withdrawal with `actor` as a text is 400
+`invalid_input`. The identity is the statement of the person. It is not proof.
+A disposition write from an actor whose identity type and ID are not one entry
+of the manifest field `disposition_actor_ids` gets 403 `access_denied`. A
+withdrawal gets the same refusal unless its actor has the ID of the author of
+the submission. For an actor with the identity type `human`, the `message`
+names the manifest field `disposition_actor_ids` and the command
+`provenance init --disposition-actor-id <DISPOSITION_ACTOR_ID>` that changes it.
+For an `agent` or `service` actor, the `message` tells it to add an object with
+its identity type and its ID to the field in `.provenance/state/manifest.json`,
+because the init command writes only `human` entries. The message does not give
+an actor ID.
 
 The generic renderer does not read credentials, fetch host configuration, or
 mount itself. Its index is an empty shell. The concrete application in
@@ -365,14 +378,14 @@ of the graph; provenance-boc5.6 removed the old Wiki.
 The pin in [`tools/review-assets.json`](../tools/review-assets.json) identifies:
 
 - Source repository: `quality-sh/provenance-web`.
-- Merged commit: `7ed48f07153dd78ae6f4a447a9f9159e20467df0` (PR 83).
-- Validated author commit: `7ed48f07153dd78ae6f4a447a9f9159e20467df0`.
-- Successful [Review assets run 42451826159](https://github.com/quality-sh/provenance-web/actions/runs/42451826159).
+- Merged commit: `3a7d5f069d74acd099b12831b511624b4dd7384e` (PR 165).
+- Validated author commit: `3a7d5f069d74acd099b12831b511624b4dd7384e`.
+- Successful [Review assets run 47077266282](https://github.com/quality-sh/provenance-web/actions/runs/47077266282).
 - Archive: `provenance-review.tar.gz`.
-- Public [archive download](https://github.com/quality-sh/provenance/releases/download/renderer-7ed48f07153d/provenance-review.tar.gz).
-- SHA-256: `3f4ead7c7ce934b774841ee45e07c6f9f12dcc3e677574c3311c9d52e0474847`.
-- Archive size: 2,640,686 bytes.
-- Page JavaScript bundle size: 686,492 bytes.
+- Public [archive download](https://github.com/quality-sh/provenance/releases/download/renderer-3a7d5f069d74/provenance-review.tar.gz).
+- SHA-256: `ec3637c092f4e376c25bf5c9e58e4f3dfcc49c4fa2b2efb928df09d8bfa93234`.
+- Archive size: 2,798,662 bytes.
+- Page JavaScript bundle size: 689,287 bytes.
 
 The upstream entry is `src/browser/main.tsx`; `vite.review.config.ts` builds
 `dist-review`. `scripts/package-review.mjs` archives that directory with stable
@@ -380,8 +393,8 @@ metadata and emits a checksum sidecar. The archive includes `review.js`,
 `review.css`, local fonts under `assets/`, the empty `index.html`,
 `build-info.json`, and `licenses/provenance.txt`. Its renderer contains the
 generated Effect client, but it does not contain a configured application. See the merged
-[browser contract](https://github.com/quality-sh/provenance-web/blob/7ed48f07153dd78ae6f4a447a9f9159e20467df0/src/browser/main.tsx)
-and [data-layer contract](https://github.com/quality-sh/provenance-web/blob/7ed48f07153dd78ae6f4a447a9f9159e20467df0/docs/review-data-layer.md).
+[browser contract](https://github.com/quality-sh/provenance-web/blob/3a7d5f069d74acd099b12831b511624b4dd7384e/src/browser/main.tsx)
+and [data-layer contract](https://github.com/quality-sh/provenance-web/blob/3a7d5f069d74acd099b12831b511624b4dd7384e/docs/review-data-layer.md).
 
 After the build dependencies are ready, prepare the application and build:
 
@@ -406,7 +419,8 @@ authorization, repository and scope access, embedded assets, and shutdown.
 
 ## Validation
 
-Run `cargo test -p provenance-cli --test cli_review_host --test cli_review_refusal_connections --test review_asset_build --test review_archive`
+Run `cargo test -p provenance-cli --test review -- cli_review_host:: cli_review_refusal_connections:: review_archive::`,
+`cargo test -p provenance-review --test review_asset_build`
 and `cargo test -p provenance-transport --features test-fixture` after generation.
 Run `node --test tools/review-host/*.test.ts` for composition and session checks.
 Run `node tools/review-host/verify-page-session.ts BINARY` to run the page
@@ -422,16 +436,29 @@ to check the host responses against the response validators that the renderer
 bundles. The check makes a repository with a root Requirement, a child, and a
 Requirement with two parents. The child has a Rule, a Resolution, and a Topic
 with a Question, so each record type of a document has a real response. For
-each Requirement, the check reads all pages of the Requirement document, the
+each record type that the page reviews (Requirement, Rule, Resolution, Source,
+Topic, and Question), the check also makes four records. On the first, it
+starts a Discussion, replies, reads the Discussions and the Messages, and
+resolves the Discussion. It accepts the second, rejects the third with
+feedback, and withdraws the pending review of the fourth. Each decision and
+withdrawal sends the request body that the page sends: the reviewer actor
+object, and the owner of the record in `declared_by` when the record has one.
+As on the page, the owner is the `declared_by` field of a Requirement, a Rule,
+or a Source, and the `made_by` field of a Resolution. A Topic or a Question
+has no owner. The Resolution of each write has an owner. After each write, the
+check reads the record and all pages of its history. For each Requirement of
+the document, the check reads all pages of the Requirement document, the
 Requirement, and all pages of its history. It also reads all pages of the
-Requirement list and of a Requirement search. It reads the document of a
-missing root and checks that failure response too. It finds each validator from
-the renderer client method of the operation, not from a file name. A refused
-field names the read, the page, the record id, and the field path. A missing
-field shows as the path of that field. A refused response without a field error
-also fails the check. This check does not run the document model of the
-renderer, so it does not show that the page reads each document correctly.
-CI runs this check on each built CLI.
+Requirement list, of a Requirement search, and of the Message list, and each
+Message. It reads the document of a missing root and checks that failure
+response too. It finds each validator from the renderer client method of the
+operation, not from a file name. A refused field names the operation, the
+page, the record id, and the field path. A missing field shows as the path of
+that field. A refused response without a field error also fails the check. A
+request that the host refuses fails the check with the status and the refusal
+body. This check does not run the document model of the renderer, so it does
+not show that the page reads each document correctly. CI runs this check on
+each built CLI.
 
 The separate raw renderer check is
 `cargo test -p provenance-cli --test review_bundle -- --ignored`.

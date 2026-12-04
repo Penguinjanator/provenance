@@ -137,7 +137,7 @@ async fn content_update_replaces_or_opens_the_current_submission() {
     store
         .withdraw_record_review(
             serde_json::from_value(json!({
-                "scope_id":"default", "actor":"ben",
+                "scope_id":"default", "actor":{"identity_type":"agent","id":"ben"},
                 "proposal_id":second.proposal_id
             }))
             .unwrap(),
@@ -174,10 +174,12 @@ async fn lifecycle_update_keeps_the_current_submission() {
         .await
         .unwrap();
     let pending = created.decision.pending.unwrap();
+    // A change to active or archived opens a status request; the other
+    // lifecycle statuses apply at once.
     let request: UpdateRequirementRequest = serde_json::from_value(json!({
         "actor":"ben", "expected_etag":created.edit.etag,
         "declared_by":null, "statement":null, "description":null,
-        "status":"active", "clear_fields":[],
+        "status":"refinement", "clear_fields":[],
         "relationships":null, "id":"req_a"
     }))
     .unwrap();
@@ -205,7 +207,8 @@ async fn revision_keeps_the_prior_submission_and_feedback_readable() {
         .unwrap();
     let proposal = created.decision.pending.unwrap().proposal_id;
     let mut manifest = store.manifest().unwrap();
-    manifest.disposition_actor_ids.push("reviewer".to_owned());
+    manifest.disposition_actor_ids =
+        std::iter::once(provenance_core::DispositionActor::human("reviewer")).collect();
     std::fs::write(
         store.layout.manifest_path(),
         serde_json::to_vec(&manifest).unwrap(),

@@ -31,7 +31,8 @@ a Resolution. The session anchor does not determine where every new record belon
 The anchor's requirement tree is the product spec, and a developer must be able to build
 from it without the chat. A statement is one obligation in one plain clause. A description
 says how the product behaves, in the present tense: its states, what moves it between them,
-what the person sees, and one example. History, the person's words, and the
+what the person sees, and an example only when it shows a case that the other sentences
+do not. History, the person's words, and the
 brief's words go on the record's thread. Unknowns go in a Question, never in a list of
 open items inside a description; one closing `Open:` line may name them. A Question is answered only when the answer covers all of
 it; a partial answer lands what it settled and narrows the Question. Before each handoff the
@@ -60,8 +61,8 @@ A loose idea arrives. This is one session's work. Do **not** also resolve questi
 
 1. Create (or select) the anchor requirement, in the order that "Invocation" gives.
 2. Ask the person, one question at a time, to surface:
-   - **Appetite** (Shape Up): how much time is this worth? Recorded up front, re-checked
-     as requirements accumulate.
+   - **Appetite** (Shape Up): how much time is this worth? Re-checked as requirements
+     accumulate.
    - **First questions**: each minted with a `resolution_method` (see below), sized to
      one agent session, ordered by `depends_on` where order matters.
 3. Handoff.
@@ -309,8 +310,11 @@ A Rule is an identified atomic behavioural obligation that refines a Requirement
 Resolution may produce it, but is not required. The Rule can exist before production
 code realizes it or evidence verifies it.
 
-`#[rule]` binds the Rule's primary production implementation. It keeps the relationship
-next to the code without making the function the Rule itself:
+A binding marks the Rule's primary production implementation. It keeps the relationship
+next to the code without making the function the Rule itself. A comment
+(`// @provenance rule: <id>`) directly above the item binds in every language and adds no
+package to the application. In Rust, `#[rule]` from `provenance-macros` is the
+alternative; this repository uses it:
 
 ```rust
 #[rule("rule_prov_relation_vocabulary_closed")]
@@ -334,9 +338,11 @@ pub struct Rule {
 Sometimes a type is the primary implementation: a value that cannot be built wrong
 needs no check at the call sites. Construction can also be the evidence method.
 
-The marker is a compiled symbol, not a comment. It moves when the implementation moves,
-it dies when the implementation is deleted, and the id it cites can be checked against
-the graph. One Rule may have at most one such primary implementation for now.
+The attribute is a compiled symbol. It moves when the implementation moves, it dies when
+the implementation is deleted, and the id it cites can be checked against the graph.
+`provenance-macros` runs at compile time and adds nothing to the binary. A comment does
+not move with its item, so it stays directly above it. One Rule may have at most one
+primary implementation.
 
 Tests bind evidence to a Rule and say how it was shown:
 
@@ -379,12 +385,12 @@ How hard that lands is a per-repo dial. Plain, the scan reports and succeeds. Wi
 verified before merge gets that from CI, while a repo still filling in its rules gets
 the same report with no gate.
 
-Other supported languages use inert identity helpers in their native idiom: decorators
-in Python and callable wrappers in JavaScript, TypeScript, Go, and Java. The scanner's
-binding-grade coverage differs by language; [`cli.md`](cli.md#rule-coverage) gives the
-exact matrix. `@provenance` comments remain the universal floor. Comments can drift from
-the function they sit above, so they are the weaker tier and scan alongside native
-bindings.
+In every supported language, production code binds with a `@provenance` comment, which
+adds no package to the application. The scanner also reads a `verifies` call in a
+JavaScript or TypeScript test, and a decorator or wrapper that a Python, JavaScript,
+TypeScript, Go, or Java project defines in its own code.
+[`rule-bindings.md`](rule-bindings.md) gives each form.
+A comment can drift from the function it sits above, so keep the two together.
 
 Rules follow behavioural obligations, not code shape. Do not mint one Rule per function,
 and do not split one obligation across five Rules because the match has five arms. An

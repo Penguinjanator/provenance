@@ -182,7 +182,16 @@ async fn document_failed_catch_up_precedes_missing_root_in_old_projection() {
         json!({"context":{"repository":"test","scope":"default","freshness":"catch_up"},"request":{"id":"req_new"}}),
         catalog::Direct(Arc::new(Target(root_of(&dir)))),
     ).await.unwrap_err();
-    assert_eq!(failed.error, json!({"kind":"document_catch_up_failed"}));
+    assert_eq!(
+        failed.error,
+        json!({
+            "kind": "document_catch_up_failed",
+            "file": "scopes/default/topics/topic.jsonl",
+            "line": 1,
+            "message": "expected value",
+            "hint": provenance_core::protocol::read_failure::STATE_CORRECTIONS
+        })
+    );
 
     std::fs::write(path, saved).unwrap();
     let recovered =
@@ -257,7 +266,7 @@ async fn document_keeps_graph_and_discussions_at_one_revision_during_publication
                 let message_path = layout.state_dir().join("scopes/default/threads/2026-09.jsonl");
                 crate::cache::tests::fixtures::append_record(&message_path, &json!({
                     "scope_id":"default", "id":format!("msg_{counter}"),
-                    "thread_id":id,"role":"user","body":format!("Discussion {counter}"),"created_at":counter
+                    "thread_id":id,"role":"user","actor":"agent","body":format!("Discussion {counter}"),"created_at":counter
                 }));
             }
             crate::cache::catch_up_state(&open(&layout)).await?;

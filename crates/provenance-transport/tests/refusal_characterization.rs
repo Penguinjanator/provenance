@@ -4,12 +4,11 @@
 //! The other tests pin caller refusals that have a declared kind.
 #![cfg(feature = "test-fixture")]
 
-mod support {
-    pub mod records;
-    pub mod resource_http;
-}
+use crate::support;
 
+use provenance_core::protocol::read_failure::STATE_CORRECTIONS;
 use serde_json::{json, Value};
+use support::decisions::accept_pending;
 use support::records::Repository;
 use support::resource_http::{call, call_with_headers, host};
 
@@ -95,6 +94,7 @@ async fn write_rows(repo: &Repository) -> Vec<Value> {
     )
     .await;
     assert_eq!(status, 200, "{created}");
+    accept_pending(&host, "requirements", "requirement", "req_old").await;
     let guard = etag(&host, "req_old").await;
     let (status, archived) = call_with_headers(
         &host,
@@ -106,6 +106,8 @@ async fn write_rows(repo: &Repository) -> Vec<Value> {
     )
     .await;
     assert_eq!(status, 200, "{archived}");
+    // The archive is a status request: the reviewer accepts it.
+    accept_pending(&host, "requirements", "requirement", "req_old").await;
     rows.push(row(
         "create under an archived parent",
         call(
@@ -258,12 +260,12 @@ async fn a_review_refusal_has_a_declared_kind() {
         (
             "withdraw with a blank reason",
             format!("{missing}/withdraw"),
-            json!({"actor":"agent", "declared_by":null, "reason":" "}),
+            json!({"actor":{"identity_type":"agent","id":"agent"}, "declared_by":null, "reason":" "}),
         ),
         (
             "withdraw a missing submission",
             format!("{missing}/withdraw"),
-            json!({"actor":"agent", "declared_by":null, "reason":"Revise it."}),
+            json!({"actor":{"identity_type":"agent","id":"agent"}, "declared_by":null, "reason":"Revise it."}),
         ),
         (
             "decide a missing submission",
@@ -353,6 +355,7 @@ async fn a_proposal_refusal_has_a_declared_kind() {
 #[tokio::test]
 async fn each_refusal_keeps_its_kind_status_and_fields() {
     let repo = Repository::new("The shared graph is readable.");
+    support::records::allow_reviewer(&repo);
     let mut rows = write_rows(&repo).await;
     rows.extend(read_rows(&repo).await);
     rows.extend(state_rows(&repo).await);
@@ -373,7 +376,7 @@ fn expected_rows() -> Value {
         {"error":{"kind":"resource_not_found"},"row":"read a missing requirement","status":404},
         {"error":{"kind":"resource_not_found"},"row":"read a missing history entry","status":404},
         {"error":{"kind":"access_denied"},"row":"write on a read-only host","status":403},
-        {"error":{"file":"scopes/default/requirements/req.jsonl","kind":"invalid_state_file","line":3,"message":"missing field `scope_id`"},"row":"read a shard with a bad line","status":500},
-        {"error":{"file":"scopes/default/requirements/req.jsonl","kind":"invalid_state_file","line":3,"message":"missing field `scope_id`"},"row":"write to a shard with a bad line","status":500}
+        {"error":{"file":"scopes/default/requirements/req.jsonl","hint":STATE_CORRECTIONS,"kind":"invalid_state_file","line":3,"message":"missing field `scope_id`"},"row":"read a shard with a bad line","status":500},
+        {"error":{"file":"scopes/default/requirements/req.jsonl","hint":STATE_CORRECTIONS,"kind":"invalid_state_file","line":3,"message":"missing field `scope_id`"},"row":"write to a shard with a bad line","status":500}
     ])
 }

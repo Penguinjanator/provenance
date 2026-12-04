@@ -4,8 +4,7 @@
 //! (bead provenance-a5ru). The logging `git` is a shell script, so the tests are Unix-only.
 #![cfg(unix)]
 
-#[path = "review_host_support/mod.rs"]
-mod review_host_support;
+use crate::review_host_support;
 
 #[path = "cli_review_git_starts/support.rs"]
 mod support;
@@ -49,7 +48,7 @@ fn expected(steps: &[(&'static str, &[&str])]) -> Vec<(&'static str, Vec<String>
 }
 
 #[test]
-fn review_host_starts_git_once_per_value_that_can_change() {
+fn review_host_git_starts_of_each_request_step() {
     let repo = repository_with_actors(&["jane_example_com"]);
     create(repo.path(), "req_review", "requirement", &[]);
     create(repo.path(), "req_other", "requirement", &[]);
@@ -103,7 +102,7 @@ fn review_host_starts_git_once_per_value_that_can_change() {
     assert_eq!(history(&host, "req_review"), edited);
     steps.record("history read after the working tree edit");
 
-    // The other Requirement is in the same record file, so the versions of the file are kept.
+    // The other Requirement is in the same record file, so the read cache holds its changes.
     assert_eq!(history(&host, "req_other"), [committed(&created)]);
     steps.record("history read of a second Requirement");
     assert_eq!(history(&host, "req_review"), edited);
@@ -128,9 +127,9 @@ fn review_host_starts_git_once_per_value_that_can_change() {
 }
 
 /// The Git subcommands that each step of
-/// `review_host_starts_git_once_per_value_that_can_change` starts, in order.
+/// `review_host_git_starts_of_each_request_step` starts, in order.
 fn expected_starts() -> Vec<(&'static str, Vec<String>)> {
-    let first_read = ["--version", "rev-parse", "log", "cat-file", "cat-file"];
+    let first_read = ["--version", "rev-parse", "log", "cat-file"];
     let reviewer_read = ["config", "config"];
     expected(&[
         ("host start", &[]),
@@ -147,22 +146,22 @@ fn expected_starts() -> Vec<(&'static str, Vec<String>)> {
         ),
         (
             "history read after HEAD moves",
-            &["rev-parse", "log", "cat-file", "cat-file"],
+            &["rev-parse", "log", "cat-file"],
         ),
         ("working tree edit", &["rev-parse"]),
         ("history read after the working tree edit", &["rev-parse"]),
-        (
-            "history read of a second Requirement",
-            &["rev-parse", "cat-file"],
-        ),
+        ("history read of a second Requirement", &["rev-parse"]),
         (
             "history read of the first Requirement again",
-            &["rev-parse", "cat-file"],
+            &["rev-parse"],
         ),
         ("configuration read after an identity change", &[]),
         ("host restart", &[]),
         ("configuration read after the restart", &reviewer_read),
-        ("history read after the restart", &first_read),
+        (
+            "history read after the restart",
+            &["--version", "rev-parse", "log"],
+        ),
     ])
 }
 
@@ -217,12 +216,10 @@ fn review_host_reads_history_again_after_a_shallow_clone_gets_deeper() {
     assert_eq!(
         [shallow, deeper],
         [
-            ["--version", "rev-parse", "log", "cat-file", "cat-file"]
+            ["--version", "rev-parse", "log", "cat-file"]
                 .map(str::to_owned)
                 .to_vec(),
-            ["rev-parse", "log", "cat-file", "cat-file"]
-                .map(str::to_owned)
-                .to_vec(),
+            ["rev-parse", "log", "cat-file"].map(str::to_owned).to_vec(),
         ]
     );
 }

@@ -8,8 +8,8 @@ use crate::operations::catalog::{
 };
 use crate::operations::read_policy::ReadPolicy;
 use crate::state_store::{
-    read_budget::ReadBudget, CreateResolutionInput, CreateSourceInput, PostMessageInput,
-    SourceClearField, UpdateSourceInput,
+    read_budget::ReadBudget, CreateResolutionInput, CreateSourceInput, MessageWrite,
+    PostMessageInput, SourceClearField, UpdateSourceInput,
 };
 use crate::write_error::{SourceFailure, WriteError, WriteFailure};
 use provenance_core::model::ProjectionRow;
@@ -22,8 +22,8 @@ use provenance_macros::verifies;
 use serde_json::json;
 use std::sync::Arc;
 
-/// The read budget the supported resource member and page reads enforce.
-const READ_BUDGET: usize = crate::cache::read::page::RESOURCE_RECORD_BYTES;
+/// The row budget of a record, which the writer and each read apply.
+const READ_BUDGET: usize = crate::cache::read::page::RECORD_BYTES;
 
 /// The transport body budget the HTTP and MCP surfaces accept.
 const TRANSPORT_BUDGET: usize = 1024 * 1024;
@@ -162,7 +162,10 @@ async fn oversized_write_is_refused_before_publication_and_read_stays_clean() {
     let failure = error
         .downcast_ref::<SourceFailure>()
         .expect("the refusal is typed");
-    assert!(matches!(failure.failure, WriteFailure::RecordTooLarge));
+    assert!(matches!(
+        failure.failure,
+        WriteFailure::RecordTooLarge { .. }
+    ));
 
     let root = camino::Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
     let kind = member_read(&root, OVERSIZED_ID)
@@ -251,7 +254,10 @@ async fn oversized_update_is_refused_and_keeps_the_published_record() {
     let failure = error
         .downcast_ref::<SourceFailure>()
         .expect("the refusal is typed");
-    assert!(matches!(failure.failure, WriteFailure::RecordTooLarge));
+    assert!(matches!(
+        failure.failure,
+        WriteFailure::RecordTooLarge { .. }
+    ));
     assert_eq!(
         std::fs::read_to_string(&shard).unwrap(),
         before,
@@ -263,18 +269,30 @@ async fn oversized_update_is_refused_and_keeps_the_published_record() {
     assert_eq!(member["result"]["id"], OVERSIZED_ID);
 }
 
+/// A user Message with the actor `agent` and the body `body`.
+fn write(body: String) -> MessageWrite {
+    MessageWrite {
+        role: MessageRole::User,
+        actor: "agent".into(),
+        body,
+    }
+}
+
 #[tokio::test]
 #[verifies("rule_accepted_writes_stay_readable", examples)]
 async fn oversized_message_write_is_refused_and_persists_nothing() {
     let (_dir, store, scope) = initialized_store();
     let thread = StableId::new("thread_x").unwrap();
     let error = store
-        .append_discussion_message(&scope, &thread, MessageRole::User, "x".repeat(READ_BUDGET))
+        .append_discussion_message(&scope, &thread, write("x".repeat(READ_BUDGET)))
         .expect_err("a message above the message read budget is refused");
     let failure = error
         .downcast_ref::<SourceFailure>()
         .expect("the refusal is typed");
-    assert!(matches!(failure.failure, WriteFailure::RecordTooLarge));
+    assert!(matches!(
+        failure.failure,
+        WriteFailure::RecordTooLarge { .. }
+    ));
     assert!(
         store.list_messages(&scope).unwrap().is_empty(),
         "a refused message is not published"
@@ -287,6 +305,7 @@ async fn oversized_message_write_is_refused_and_persists_nothing() {
         id: StableId::new(format!("msg_{}", uuid::Uuid::new_v4())).unwrap(),
         thread_id: thread,
         role: MessageRole::User,
+        actor: "agent".into(),
         body: String::new(),
         created_at: i64::try_from(
             time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000,
@@ -298,8 +317,7 @@ async fn oversized_message_write_is_refused_and_persists_nothing() {
         .append_discussion_message(
             &scope,
             &StableId::new("thread_x").unwrap(),
-            MessageRole::User,
-            "x".repeat(crate::cache::read::page::RECORD_BYTES - base),
+            write("x".repeat(crate::cache::read::page::RECORD_BYTES - base)),
         )
         .expect("a message at the message read budget is accepted");
     assert_eq!(
@@ -320,6 +338,7 @@ fn oversized_post_refuses_before_creating_or_archiving_threads() {
         scope_id: scope.clone(),
         parent: parent.clone(),
         role: MessageRole::User,
+        actor: "agent".into(),
         body,
     };
     let error = store
@@ -327,7 +346,7 @@ fn oversized_post_refuses_before_creating_or_archiving_threads() {
         .expect_err("an oversized message is refused before thread creation");
     assert!(matches!(
         WriteError(error).safe(),
-        WriteFailure::RecordTooLarge
+        WriteFailure::RecordTooLarge { .. }
     ));
     assert_eq!(
         store.list_threads(&scope).unwrap(),
@@ -357,7 +376,7 @@ fn oversized_post_refuses_before_creating_or_archiving_threads() {
         .expect_err("an oversized message is refused before changing an existing thread");
     assert!(matches!(
         WriteError(error).safe(),
-        WriteFailure::RecordTooLarge
+        WriteFailure::RecordTooLarge { .. }
     ));
     assert_eq!(
         std::fs::read(crate::shards::threads_path(&store.layout, &scope)).unwrap(),
@@ -428,7 +447,7 @@ async fn resolution_accounting_matches_sqlite_and_refuses_boundary_overflow() {
         .expect_err("the SQLite byte count exceeds the resource read budget");
     assert!(matches!(
         WriteError(error).safe(),
-        WriteFailure::RecordTooLarge
+        WriteFailure::RecordTooLarge { .. }
     ));
     assert!(store
         .list_resolutions(&scope)

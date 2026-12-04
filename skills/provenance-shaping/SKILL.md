@@ -110,7 +110,8 @@ it without the chat. Each part of a record holds one kind of content:
 
 - **Statement**: one obligation in one plain clause.
 - **Description**: how the product behaves, in the present tense: its states, what moves it
-  between them, what the person sees, and one example. Write it for a builder
+  between them, what the person sees, and an example only when it shows a case that
+  the other sentences do not. Write it for a builder
   who has not read the thread.
 - **Thread**: who said what. The person's words, the brief's words, and what changed go
   here, never in a description.
@@ -205,9 +206,8 @@ short-lived link - how would that work?" Starting an anchor is one session's wor
      --format json
    ```
 
-3. **Ask the person only enough to set the scope of the effort.** Surface appetite,
-   no-gos, and the first sharp questions. Re-check appetite when the requirement tree gets
-   bigger than the user's stated appetite.
+3. **Ask the person only enough to set the scope of the effort.** Surface no-gos and
+   the first sharp questions. Do not ask for an appetite or a time budget.
 
 4. **Record no-gos in the anchor description, not silence.** Add one short sentence for
    each thing that the anchor Requirement does not cover. Cite the source of a no-go on
@@ -237,17 +237,7 @@ short-lived link - how would that work?" Starting an anchor is one session's wor
      --format json
    ```
 
-6. **Record the start on the thread.** Record the appetite, no-gos, and question
-   rationale on the requirement thread.
-
-   ```sh
-   provenance <anchor_requirement_id> discuss --scope <scope> \
-     --role assistant \
-     --body "START: appetite=<...>; no-gos=<...>; first questions=<...>" \
-     --format json
-   ```
-
-7. **Handoff.** End with copy-paste next commands. Include parallel lines only for
+6. **Handoff.** End your reply to the user with copy-paste next commands. Include parallel lines only for
    independent topics/questions.
 
 ## Mode 2: Answer Questions
@@ -362,7 +352,7 @@ person; do not change the stored order yourself. When the person answers an exis
 Question, answer that Question in the graph, even if you also mint follow-up Questions.
 
 Use the same fresh, unfiltered Topic read before a turn that only adds a thread note,
-claims or releases the Topic, checks saved decisions, or writes a handoff. Such turns do not need a Question read unless
+claims or releases the Topic, or checks saved decisions. Such turns do not need a Question read unless
 they work on a Question. A claim command or remembered handoff does not replace
 the required get commands.
 
@@ -438,7 +428,7 @@ provenance res_<stable_slug> create --type resolution --scope <scope> \
 
 provenance req_<child_slug> create --type requirement --scope <scope> \
   --statement "<what the product does because of the decision>" \
-  --description "<states, what changes them, what the person sees, one example>" \
+  --description "<states, what changes them, what the person sees, an example only for a case the text does not give>" \
   --refines <relevant_requirement_id> \
   --spawned-by res_<stable_slug> \
   --status discovery \
@@ -448,7 +438,7 @@ provenance rule_<stable_slug> create --type rule --scope <scope> \
   --requirement-id req_<child_slug> \
   --resolution-id res_<stable_slug> \
   --statement "<atomic behavioural obligation, in one clause>" \
-  --description "<trigger, result, what the person sees, one example>" \
+  --description "<trigger, result, what the person sees, an example only for a case the text does not give>" \
   --severity high \
   --status review \
   --format json
@@ -505,8 +495,9 @@ change the artifact's kind.
    A Requirement is enough to anchor a Rule. A Resolution producer is not required, and
    inventing one misrecords how the obligation arose.
 
-   Rule creation defaults to `draft`. Keep this default for an agent-created Rule. Pass
-   `--status active` only when a person ratifies the Rule.
+   Rule creation defaults to `draft`. Keep this default for an agent-created Rule.
+   `--status active` opens a status request. The Rule is active when an allowed reviewer
+   accepts the request.
 
    A Rule that a proposed Resolution produced stays in review with `--status review`.
    "The shape of the tree" gives its link to the Resolution. Only an approved
@@ -514,22 +505,11 @@ change the artifact's kind.
    proposed, answer the Question without a citation of the Resolution. Name the
    Resolution in the answer text.
 
-2. **The bindings, when they exist.** `#[rule("<id>")]` sits on the primary production
-   implementation; at most one function or type may carry an id for now.
-   `#[verifies("<id>", <method>)]` sits on the evidence—`exhaustion`, `property`,
-   `examples`, `conformance`, `construction`, or `proof`. `construction` goes on the type
-   whose construction is the evidence, not on a test. Verification binds to the known
-   Rule and does not require an implementation binding.
-
-   ```rust
-   use provenance_sdk::{rule, verifies};
-   #[rule("rule_<stable_slug>")]
-   pub fn <bare_symbol>(...) -> ... { ... }
-
-   #[test]
-   #[verifies("rule_<stable_slug>", exhaustion)]
-   fn <bare_symbol>_holds_over_every_input() { ... }
-   ```
+2. **The bindings, when they exist.** An Implementation binding sits on the primary
+   production implementation; at most one function or type may carry an id. A
+   Verification binding sits on the evidence and names its method. Verification binds to
+   the known Rule and does not require an implementation binding. The Provenance section
+   of AGENTS.md gives the binding form for each language.
 
 3. **The check.** The scan reports a binding that cites an unknown Rule, a second primary
    implementation claiming one id, and active Rules with no implementation or no
@@ -628,17 +608,10 @@ Before final response:
      provenance <topic_id> update --scope <scope> --if-match <current_etag> --stdin --format json
    ```
 
-3. Post a handoff on the requirement thread:
-
-   ```sh
-   provenance <anchor_requirement_id> discuss --scope <scope> \
-     --role assistant \
-     --body "HANDOFF: landed=<named artifacts>; open questions=<...>; next=<copy-paste commands>" \
-     --format json
-   ```
-
-4. Tell the user what landed, what remains, and the next commands. Tell them that the
-   open page shows the tree, and give the link of the anchor's parent again (see
+3. Tell the user what landed, what remains, and the next commands. Do not write a
+   handoff, a status note, or next commands into a thread, a Discussion, or a record.
+   The next session finds its place from the open Questions and the Topic claim. Tell
+   them that the open page shows the tree, and give the link of the anchor's parent again (see
    "Start every session"). Use artifact names and ids together, never bare ids.
 
 ## Auditing a Rule
@@ -703,8 +676,8 @@ Before moving to the next question, verify the current answer has been handled:
 - the records have the shape that "The shape of the tree" gives;
 - each new record has a pending review submission ("Every record goes to review");
 - each precise atomic behavioural obligation is landed as a Rule; any known primary
-  implementation and evidence carry `#[rule]` and `#[verifies]` bindings, and
-  `check --bindings` reports any remaining absence honestly;
+  implementation and evidence carry bindings in the form that the Provenance section of
+  AGENTS.md gives, and `check --bindings` reports any remaining absence honestly;
 - no-gos and out-of-scope rejections are explicit in the Requirement description;
 - source references and evidence are attached where they exist;
 - proposal definitions remain immutable `proposed` records; assertion lineage uses assertion

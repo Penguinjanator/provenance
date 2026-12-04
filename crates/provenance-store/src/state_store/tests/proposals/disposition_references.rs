@@ -192,7 +192,10 @@ fn scope_validation_rejects_a_persisted_missing_canonical_artifact() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("canonical artifact does not exist"),
+        error.contains(
+            "disposition disposition_artifact names requirement req_missing, \
+             which the scope does not have"
+        ),
         "{error}"
     );
 }
@@ -227,7 +230,10 @@ fn scope_validation_rejects_a_misfiled_canonical_artifact() {
         .to_string();
 
     assert!(
-        error.contains("canonical artifact does not exist"),
+        error.contains(
+            "disposition disposition_artifact names requirement artifact_misfiled, \
+             which the scope does not have"
+        ),
         "{error}"
     );
 }
@@ -355,7 +361,8 @@ fn input(scope: &ScopeId, artifact_type: &str, artifact_id: &str) -> CreateDispo
 
 fn allow_actor(store: &crate::state_store::StateStore) {
     let mut manifest = store.manifest().unwrap();
-    manifest.disposition_actor_ids.push("reviewer".into());
+    manifest.disposition_actor_ids =
+        std::iter::once(provenance_core::DispositionActor::human("reviewer")).collect();
     std::fs::write(
         store.layout.manifest_path(),
         serde_json::to_vec(&manifest).unwrap(),

@@ -8,21 +8,17 @@
 //! answer, its order or a refusal.
 #![cfg(feature = "test-fixture")]
 
-mod support {
-    pub mod catch_up_steps;
-    pub mod records;
-    pub mod resource_http;
-    pub mod transcript;
-}
+use crate::support;
 
+use provenance_core::protocol::read_failure::STATE_CORRECTIONS;
 use provenance_transport::StatementHost;
 use serde_json::{json, Value};
 use support::catch_up_steps::{write, Answer, Surface, STEPS};
+use support::names::Names;
 use support::records::{allow_reviewer, Repository};
 use support::resource_http::{call, call_with_headers, host};
 use support::transcript::{
     assert_same, copy_without_projection, fingerprint, named_answers, read_all, without_generated,
-    Names,
 };
 
 /// The HTTP routes of one host.
@@ -71,8 +67,50 @@ async fn reads_after_each_write_equal_a_full_rebuild() {
         transcript.push(json!({"step": step, "answers": answers}));
     }
     let text = serde_json::to_string_pretty(&transcript).unwrap();
-    assert_eq!(fingerprint(&transcript[..15]), "841ce06d32c8aee2", "{text}");
-    assert_eq!(fingerprint(&transcript), "0dd73f21afae1653", "{text}");
+    let mut actors = Vec::new();
+    let without_actors = message_actors_removed(&json!(transcript), &mut actors);
+    let without_actors = without_actors.as_array().unwrap();
+    assert_eq!(
+        fingerprint(&without_actors[..15]),
+        "4b95c406da338453",
+        "{text}"
+    );
+    assert_eq!(fingerprint(without_actors), "998f679fd5df7554", "{text}");
+    actors.sort();
+    actors.dedup();
+    let expected = [
+        ("Keep this record.", "reviewer"),
+        ("Name the scope.", "reviewer"),
+    ];
+    let expected = expected.map(|(body, actor)| (body.to_owned(), actor.to_owned()));
+    assert_eq!(actors, expected, "{text}");
+}
+
+/// `value` with the field `actor` removed from each Message, and the body and the actor of
+/// each Message that had one put in `actors`.
+fn message_actors_removed(value: &Value, actors: &mut Vec<(String, String)>) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| message_actors_removed(item, actors))
+                .collect(),
+        ),
+        Value::Object(fields) => {
+            let message = fields.contains_key("thread_id") && fields.contains_key("role");
+            let mut out = serde_json::Map::new();
+            for (key, field) in fields {
+                if message && key == "actor" {
+                    let body = fields["body"].as_str().unwrap_or_default().to_owned();
+                    actors.push((body, field.as_str().unwrap_or_default().to_owned()));
+                } else {
+                    out.insert(key.clone(), message_actors_removed(field, actors));
+                }
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
 }
 
 /// A hand edit that each validator refuses, and the answer the next read
@@ -169,16 +207,28 @@ async fn hand_edits_that_validation_refuses_keep_their_refusals() {
         json!({"read": "/topics/topic_a", "status": 200, "freshness_error": error,
             "items": null, "error": null})
     };
+    let topic_fresh = json!({"read": "/topics/topic_a", "status": 200, "freshness_error": null,
+        "items": null, "error": null});
     let cycle_error = "depends_on forms a cycle: req_c -> req_d -> req_c";
     assert_eq!(cycle, at_stored(cycle_error, topic(cycle_error)));
-    let card_error = "scopes/default/ideation/proposal_cards.jsonl line 10: \
-        duplicate immutable proposal id <generated> at line 1 and at line 10";
-    assert_eq!(duplicate_card, at_stored(card_error, topic(card_error)));
-    let line_error = "scopes/default/topics/topic.jsonl line 2: EOF while parsing a value";
+    // The copied line is a review submission. Two equal lines of one review
+    // row ID read as one row, so the catch-up loads it one time.
+    let fresh = json!([
+        {"read": "/requirements", "status": 200, "freshness_error": null, "items": 3,
+            "error": null},
+        topic_fresh,
+        {"read": "/proposals", "status": 200, "freshness_error": null, "items": 9,
+            "error": null},
+    ]);
+    assert_eq!(duplicate_card, fresh);
+    let line_error = format!(
+        "scopes/default/topics/topic.jsonl line 2: EOF while parsing a value; {STATE_CORRECTIONS}"
+    );
     let unreadable = json!({"read": "/topics/topic_a", "status": 500, "freshness_error": null,
         "items": null, "error": {"file": "scopes/default/topics/topic.jsonl",
-            "kind": "invalid_state_file", "line": 2, "message": "EOF while parsing a value"}});
-    assert_eq!(broken_topic, at_stored(line_error, unreadable));
+            "kind": "invalid_state_file", "line": 2, "message": "EOF while parsing a value",
+            "hint": STATE_CORRECTIONS}});
+    assert_eq!(broken_topic, at_stored(&line_error, unreadable));
     assert_eq!(
         missing_artifact,
         json!([

@@ -1,7 +1,6 @@
+use super::bounded_process::{provenance, Bounded};
 use super::support::{create_source, init_repo, write_run_dir};
-use crate::bounded_process::{provenance, Bounded};
 use predicates::prelude::PredicateBooleanExt;
-use std::io::Write;
 
 #[test]
 fn swarm_backtrace_land_writes_run_dir_outputs_end_to_end() {
@@ -32,7 +31,7 @@ fn swarm_backtrace_land_writes_run_dir_outputs_end_to_end() {
         .stdout(predicates::str::contains(r#""synthesis_packets": 1"#))
         .stdout(predicates::str::contains(r#""proposals": 1"#));
 
-    crate::export_fixture_support::make_default_scope_portable(&repo);
+    super::export_fixture_support::make_default_scope_portable(&repo);
     provenance()
         .args([
             "export", "--repo", &repo, "--scope", "default", "--format", "json",
@@ -117,7 +116,7 @@ fn swarm_backtrace_land_cannot_replace_asserted_run_outputs() {
         .failure()
         .stderr(predicates::str::contains("referenced by an assertion"));
 
-    crate::export_fixture_support::make_default_scope_portable(&repo);
+    super::export_fixture_support::make_default_scope_portable(&repo);
     provenance()
         .args([
             "export", "--repo", &repo, "--scope", "default", "--format", "json",
@@ -168,7 +167,7 @@ fn identical_proposal_and_assertion_relanding_without_replace_is_rejected() {
         .failure()
         .stderr(predicates::str::contains("already exists"));
 
-    crate::export_fixture_support::make_default_scope_portable(&repo);
+    super::export_fixture_support::make_default_scope_portable(&repo);
     let output = provenance()
         .args([
             "export", "--repo", &repo, "--scope", "default", "--format", "json",
@@ -181,66 +180,38 @@ fn identical_proposal_and_assertion_relanding_without_replace_is_rejected() {
 }
 
 #[test]
-fn check_rejects_landing_overlays_that_rewrite_asserted_evidence() {
-    for evidence_kind in ["contribution", "synthesis"] {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().join("repo").to_string_lossy().to_string();
-        let run_dir = dir.path().join("run");
-        init_repo(&repo);
-        create_source(&repo);
-        write_run_dir(&run_dir, "Original extracted finding.");
-        provenance()
-            .args([
-                "swarm-backtrace",
-                "land",
-                "--format",
-                "json",
-                "--repo",
-                &repo,
-                "--scope",
-                "default",
-                "--run-dir",
-                run_dir.to_str().unwrap(),
-            ])
-            .bounded_assert()
-            .success();
+fn swarm_backtrace_land_skips_scratch_files_beside_the_merge_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo").to_string_lossy().to_string();
+    let run_dir = dir.path().join("run");
+    init_repo(&repo);
+    create_source(&repo);
+    write_run_dir(&run_dir, "Publishing is guarded by worker assignment.");
+    let merge: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(run_dir.join("merge/merged.json")).unwrap()).unwrap();
+    std::fs::write(
+        run_dir.join("merge/assertion.sample.json"),
+        merge["assertions"][0].to_string(),
+    )
+    .unwrap();
+    std::fs::write(run_dir.join("notes.json"), r#"{"scratch": true}"#).unwrap();
+    let run_dir = run_dir.to_string_lossy().to_string();
 
-        let landings = std::path::Path::new(&repo)
-            .join(".provenance/state/scopes/default/ideation/landings.jsonl");
-        let first: serde_json::Value = serde_json::from_str(
-            std::fs::read_to_string(&landings)
-                .unwrap()
-                .lines()
-                .next()
-                .unwrap(),
-        )
-        .unwrap();
-        let mut overlay = serde_json::json!({
-            "contributions": [],
-            "synthesis_packets": [],
-            "proposals": [],
-            "assertions": [],
-            "dispositions": []
-        });
-        if evidence_kind == "contribution" {
-            let mut contribution = first["contributions"][0].clone();
-            contribution["strongest_finding"] = serde_json::json!("Forged finding.");
-            overlay["contributions"] = serde_json::json!([contribution]);
-        } else {
-            let mut synthesis = first["synthesis_packets"][0].clone();
-            synthesis["summary"] = serde_json::json!("Forged synthesis.");
-            overlay["synthesis_packets"] = serde_json::json!([synthesis]);
-        }
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .open(landings)
-            .unwrap();
-        writeln!(file, "{}", serde_json::to_string(&overlay).unwrap()).unwrap();
-
-        provenance()
-            .args(["check", "--repo", &repo, "--format", "json"])
-            .bounded_assert()
-            .failure()
-            .stderr(predicates::str::contains("referenced by an assertion"));
-    }
+    provenance()
+        .args([
+            "swarm-backtrace",
+            "land",
+            "--repo",
+            &repo,
+            "--scope",
+            "default",
+            "--run-dir",
+            &run_dir,
+            "--format",
+            "json",
+        ])
+        .bounded_assert()
+        .success()
+        .stdout(predicates::str::contains(r#""proposals": 1"#))
+        .stdout(predicates::str::contains(r#""assertions": 1"#));
 }

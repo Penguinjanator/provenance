@@ -4,10 +4,7 @@
 //! a change to how the review state is computed cannot change them.
 #![cfg(feature = "test-fixture")]
 
-mod support {
-    pub mod records;
-    pub mod resource_http;
-}
+use crate::support;
 
 use provenance_transport::StatementHost;
 use serde_json::{json, Value};
@@ -140,7 +137,7 @@ async fn withdraw(host: &StatementHost, path: &str, proposal: &str) {
         host,
         "POST",
         &format!("{path}/submissions/{proposal}/withdraw"),
-        Some(json!({"actor":"agent","declared_by":null,"reason":"Revise it."})),
+        Some(json!({"actor":{"identity_type":"agent","id":"agent"},"declared_by":null,"reason":"Revise it."})),
     )
     .await;
 }

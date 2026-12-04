@@ -1,6 +1,7 @@
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use provenance_macros::verifies;
+use provenance_store::dictionary_index::store_dictionary_index;
 use std::path::Path;
 
 // The synthetic Issue 9 fixture, shared with the dictionary test target.
@@ -10,9 +11,10 @@ mod dictionary_support;
 
 #[path = "cli_check/archive_commit.rs"]
 mod archive_commit;
+#[path = "cli_check/review_rows.rs"]
+mod review_rows;
 
-#[path = "support/bounded_process.rs"]
-mod bounded_process;
+use crate::bounded_process;
 use bounded_process::Bounded;
 
 #[test]
@@ -155,9 +157,9 @@ fn check_rejects_missing_wrong_kind_and_wrong_scope_canonical_artifacts() {
         std::fs::write(
             state.join("manifest.json"),
             if case == "wrong_scope" {
-                serde_json::json!({"scopes":[{"id":"default","path_prefix":"."},{"id":"other","path_prefix":"other"}],"disposition_actor_ids":["reviewer"]}).to_string()
+                serde_json::json!({"scopes":[{"id":"default","path_prefix":"."},{"id":"other","path_prefix":"other"}],"disposition_actor_ids":[{"identity_type":"human","id":"reviewer"}]}).to_string()
             } else {
-                serde_json::json!({"scopes":[{"id":"default","path_prefix":"."}],"disposition_actor_ids":["reviewer"]}).to_string()
+                serde_json::json!({"scopes":[{"id":"default","path_prefix":"."}],"disposition_actor_ids":[{"identity_type":"human","id":"reviewer"}]}).to_string()
             },
         )
         .unwrap();
@@ -194,9 +196,29 @@ fn check_rejects_missing_wrong_kind_and_wrong_scope_canonical_artifacts() {
             ),
         );
 
-        provenance(dir.path())
-            .failure()
-            .stderr(contains("canonical artifact does not exist"));
+        let refused = provenance(dir.path()).failure();
+        let stderr = String::from_utf8(refused.get_output().stderr.clone()).unwrap();
+        let refusal: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+        let error = &refusal["error"];
+        let message = format!(
+            "disposition disposition_a names {artifact_type} {artifact_id}, \
+             which the scope does not have"
+        );
+        assert_eq!(
+            (
+                &error["kind"],
+                &error["file"],
+                &error["line"],
+                &error["message"]
+            ),
+            (
+                &serde_json::json!("invalid_state_file"),
+                &serde_json::json!("scopes/default/ideation/dispositions.jsonl"),
+                &serde_json::json!(1),
+                &serde_json::json!(message),
+            ),
+            "{refusal}"
+        );
     }
 }
 
@@ -273,11 +295,11 @@ fn check_accepts_origin_message_in_non_default_month_shard() {
     );
     write_jsonl(
         &state.join("scopes/default/threads/2026-07.jsonl"),
-        serde_json::json!({"scope_id":"default","id":"msg_july","thread_id":"thread_source_july","role":"user","body":"July policy discussion","created_at":1}).to_string(),
+        serde_json::json!({"scope_id":"default","id":"msg_july","thread_id":"thread_source_july","role":"user","actor":"agent","body":"July policy discussion","created_at":1}).to_string(),
     );
     write_jsonl(
         &state.join("scopes/default/threads/2026-08.jsonl"),
-        serde_json::json!({"scope_id":"default","id":"msg_august","thread_id":"thread_source_august","role":"user","body":"August policy discussion","created_at":2}).to_string(),
+        serde_json::json!({"scope_id":"default","id":"msg_august","thread_id":"thread_source_august","role":"user","actor":"agent","body":"August policy discussion","created_at":2}).to_string(),
     );
 
     provenance(dir.path())
@@ -383,7 +405,7 @@ fn strict_check_passes_when_the_referenced_index_is_present() {
     git(&repo, &["config", "user.name", "Test"]);
     init(&repo);
     let dictionary = dictionary_support::imported_dictionary();
-    provenance_ste100::store_dictionary_index(dictionary, &index_directory).unwrap();
+    store_dictionary_index(dictionary, &index_directory).unwrap();
     dictionary_support::write_reference(&repo, dictionary);
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-m", "initial candidate"]);
@@ -403,7 +425,7 @@ fn strict_check_passes_when_the_referenced_index_is_present() {
         .stdout(contains(r#""category": "graph""#).and(contains(r#""status": "passed""#)));
 }
 
-pub(crate) fn git(repo: &Path, arguments: &[&str]) {
+fn git(repo: &Path, arguments: &[&str]) {
     let output = provenance_store::git_process::git()
         .current_dir(repo)
         .args(arguments)
@@ -415,7 +437,7 @@ pub(crate) fn git(repo: &Path, arguments: &[&str]) {
     );
 }
 
-pub(crate) fn init(repo: &Path) {
+fn init(repo: &Path) {
     bounded_process::provenance()
         .args([
             "init",

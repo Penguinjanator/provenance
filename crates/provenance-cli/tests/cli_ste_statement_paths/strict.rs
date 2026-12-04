@@ -214,7 +214,9 @@ fn invalid_explicit_base_reports_the_revision_error() {
     assert!(!output.status.success());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(statements(&report)["status"], "unavailable");
-    assert!(String::from_utf8(output.stderr)
+    let refusal: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert!(refusal["error"]["message"]
+        .as_str()
         .unwrap()
         .contains("Git revision \"does-not-exist\" does not identify a commit"));
 }
@@ -302,6 +304,12 @@ fn strict_base_check_refuses_a_warning_severity_bindings_finding() {
     let directory = repository();
     let repo = directory.path();
     create_rule(repo, "rule_unbound", "Original rule");
+    crate::support::record_review::accept_status_request(
+        repo.to_str().unwrap(),
+        "rules",
+        "rule",
+        "rule_unbound",
+    );
     let base = commit(repo, "base");
     std::fs::write(repo.join("README.md"), "Unrelated candidate change.\n").unwrap();
     commit(repo, "candidate");

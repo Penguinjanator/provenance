@@ -20,11 +20,12 @@ use axum::{
     routing::{get, post},
     Json,
 };
-use provenance_core::protocol::failure::{FailureEnvelope, OperationFailure};
+use provenance_core::protocol::failure::{ErasedFailure, FailureEnvelope, OperationFailure};
 use provenance_macros::rule;
 use provenance_porcelain::check::CheckPort;
 use provenance_store::{
     operations::{
+        catalog::{HandlerFailure as _, ReadError},
         read_policy::{FreshnessPolicy, ReadPolicy},
         LocalRepository,
     },
@@ -362,9 +363,13 @@ async fn configuration(
     if let Err(error) = config.credential.authenticate(request.headers()) {
         return refusal(error);
     }
-    let actor_ids = match disposition_actor_ids(config.repository.clone()).await {
-        Ok(actor_ids) => actor_ids,
-        Err(error) => return refusal(error),
+    // The manifest read can wait for the publication lock, so it runs off the runtime workers.
+    let repository = config.repository.clone();
+    let actors = match tokio::task::spawn_blocking(move || repository.disposition_actor_ids()).await
+    {
+        Ok(Ok(actors)) => actors,
+        Ok(Err(error)) => return read_refusal(error),
+        Err(_) => return refusal(OperationFailure::Internal),
     };
     let path = config.path.clone();
     let cached = config.reviewer.clone();
@@ -378,21 +383,14 @@ async fn configuration(
     .await
     .ok()
     .flatten();
+    // The page decides as the person of the Git identity, so it gets the IDs of the human entries.
+    let person_ids: Vec<&str> = actors.people().collect();
     if let Some(actor_id) = reviewer {
         config.value["reviewer"] =
-            json!({ "allowed": actor_ids.contains(&actor_id), "actorId": actor_id });
+            json!({ "allowed": person_ids.contains(&actor_id.as_str()), "actorId": actor_id });
     }
-    config.value["dispositionActorIds"] = json!(actor_ids);
+    config.value["dispositionActorIds"] = json!(person_ids);
     Json(config.value).into_response()
-}
-
-/// The manifest read can wait for the publication lock, so it runs off the runtime workers.
-async fn disposition_actor_ids(
-    repository: Arc<LocalRepository>,
-) -> Result<Vec<String>, OperationFailure> {
-    tokio::task::spawn_blocking(move || repository.disposition_actor_ids())
-        .await
-        .unwrap_or(Err(OperationFailure::Internal))
 }
 
 async fn protect_origin(
@@ -459,6 +457,17 @@ async fn protect_origin(
             .expect("loopback WebSocket policy"),
     );
     response
+}
+
+/// The answer of a read failure, such as `invalid_state_file` for a manifest that does not
+/// parse, with its status.
+fn read_refusal(error: ReadError) -> Response {
+    let status = error.failure_status();
+    (
+        StatusCode::from_u16(status).expect("read failure status"),
+        Json(ErasedFailure::declared("review-config", error, status)),
+    )
+        .into_response()
 }
 
 fn refusal(error: OperationFailure) -> Response {

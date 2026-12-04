@@ -1,12 +1,12 @@
 import * as Effect from 'effect/Effect';
 import * as OpenApiGenerator from '@effect/openapi-generator/OpenApiGenerator';
-import { validators, operationResponseSchemas, responseSchemas } from './validators.mjs';
+import { requestValidators, operationResponseSchemas, responseClosure, responseSchemas } from './validators.mjs';
 import { clientTypeSchema } from './typescript-schema.mjs';
 import { hoistSharedFamilies, discriminatedUnions } from './contract-families.mjs';
 import {
   renderNested, substitute, declaration, formatLongTypes, reuseSchemaDeclarations, eraseSchemaInferences,
 } from './contract-render.mjs';
-import { FAILURE_STATUS, failureKinds } from './grammar-lint.mjs';
+import { FAILURE_STATUS, failureKinds, failureVariantKind } from './grammar-lint.mjs';
 import { exactQuerySuccesses } from './query-successes.mjs';
 
 function pascal(value) {
@@ -16,6 +16,9 @@ function pascal(value) {
 
 export async function effectFiles(document) {
   document = exactQuerySuccesses(document);
+  // A component shared by a request and a response stops generation here,
+  // before hoisting can merge request and response schemas.
+  responseClosure(document);
   // Family hoisting names structurally identical per-operation schemas once.
   // It runs on the raw document so the wire validators below keep the full
   // validation truth, including validation-only cross-field anyOf conditions.
@@ -91,7 +94,7 @@ export async function effectFiles(document) {
       + 'const generatedSchema = <A>(value: Schema.Schema<any>): GeneratedSchema<A> => value as GeneratedSchema<A>;\n'
       + assembled,
     'effect-matchers.ts': '// Generated from OpenAPI. Do not edit.\n' + views.matchers,
-    ...await validators(contract, names, 'effect-validators', false),
+    ...await requestValidators(contract, names, 'effect-validators'),
   };
 }
 
@@ -128,25 +131,28 @@ export function effectServerDocument(document) {
   return copy;
 }
 
-function failureSchemaForStatus(document, schema, status, references = new Set()) {
+// Keeps the failure variants of `status`. Inside a failure variant only the
+// payload follows, so a `kind` union of the payload keeps each member.
+function failureSchemaForStatus(document, schema, status, references = new Set(), payload = false) {
   if (schema === null || typeof schema !== 'object') return schema;
-  if (Array.isArray(schema)) return schema.map(value => failureSchemaForStatus(document, value, status, references));
+  if (Array.isArray(schema)) return schema.map(value => failureSchemaForStatus(document, value, status, references, payload));
   if (typeof schema.$ref === 'string' && schema.$ref.startsWith('#/')) {
     if (references.has(schema.$ref)) throw new Error(`Effect failure schema is recursive through ${schema.$ref}`);
     const target = schema.$ref.slice(2).split('/').reduce((value, key) => value[key.replaceAll('~1', '/').replaceAll('~0', '~')], document);
     const next = new Set(references).add(schema.$ref);
-    return failureSchemaForStatus(document, target, status, next);
+    return failureSchemaForStatus(document, target, status, next, payload);
   }
+  const inside = payload || failureVariantKind(schema) !== undefined;
   const narrowed = {};
   for (const [key, value] of Object.entries(schema)) {
-    if (key === 'oneOf' || key === 'anyOf') {
+    if ((key === 'oneOf' || key === 'anyOf') && !inside) {
       const variants = value.filter(variant => {
         const kinds = [...failureKinds(document, variant)];
         return kinds.length === 0 || kinds.some(kind => FAILURE_STATUS.get(kind) === status);
       });
       narrowed[key] = variants.map(variant => failureSchemaForStatus(document, variant, status, references));
     } else {
-      narrowed[key] = failureSchemaForStatus(document, value, status, references);
+      narrowed[key] = failureSchemaForStatus(document, value, status, references, inside);
     }
   }
   return narrowed;

@@ -6,7 +6,9 @@ use crate::operations::reader::{MovedUnit as NativeMovedUnit, ReadRefusal};
 use crate::stale::git::GitRefusal;
 use camino::Utf8PathBuf;
 use provenance_core::protocol::failure::{InvalidInputReason, OperationFailure};
-use provenance_core::protocol::read_failure::{CacheCloseStage, MovedUnit, ReadFailure};
+use provenance_core::protocol::read_failure::{
+    CacheCloseStage, MovedUnit, ReadFailure, MATERIALIZE,
+};
 use provenance_macros::verifies;
 use std::time::Duration;
 
@@ -58,11 +60,12 @@ fn a_native_refusal_publishes_its_closed_failure_and_status() {
             500,
         ),
         (
-            read_error(ReadRefusal::NoProjection {
-                database: database(),
-                because: String::new(),
-            }),
-            ReadFailure::NoProjection,
+            read_error(ReadRefusal::NoProjection { cause: None }),
+            ReadFailure::NoProjection {
+                location: None,
+                message: None,
+                hint: Some(MATERIALIZE.into()),
+            },
             409,
         ),
         (
@@ -238,7 +241,7 @@ fn a_store_refusal_inside_a_read_keeps_its_kind_and_status() {
             400,
         ),
         (
-            refusal(WriteFailure::AccessDenied),
+            refusal(WriteFailure::access_denied()),
             serde_json::json!({"kind":"access_denied"}),
             403,
         ),
@@ -247,4 +250,30 @@ fn a_store_refusal_inside_a_read_keeps_its_kind_and_status() {
         assert_eq!(serde_json::to_value(&error).unwrap(), wire, "{error}");
         assert_eq!(error.status(), status, "{error}");
     }
+}
+
+/// A read or a write whose section entry cannot install a held state file
+/// answers `state_file_in_use` with the path of the file relative to the
+/// repository, and the status 503.
+#[test]
+#[verifies("rule_held_record_file_refusal_names_the_file", examples)]
+fn a_state_file_in_use_names_the_file_and_has_the_status_503() {
+    let held = || {
+        anyhow::Error::new(crate::write_error::StateFileInUse {
+            path: Utf8PathBuf::from("/repo/.provenance/state/scopes/default/rules/rule.jsonl"),
+            file: ".provenance/state/scopes/default/rules/rule.jsonl".to_owned(),
+            source: std::io::Error::from_raw_os_error(32),
+        })
+        .context("enter the publication section")
+    };
+    let wire = serde_json::json!({
+        "kind": "state_file_in_use",
+        "file": ".provenance/state/scopes/default/rules/rule.jsonl"
+    });
+    let read = ReadError(held());
+    assert_eq!(serde_json::to_value(&read).unwrap(), wire);
+    assert_eq!(read.status(), 503);
+    let write = crate::write_error::WriteError(held());
+    assert_eq!(serde_json::to_value(&write).unwrap(), wire);
+    assert_eq!(write.status(), 503);
 }

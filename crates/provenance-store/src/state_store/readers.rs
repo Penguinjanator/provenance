@@ -3,118 +3,80 @@ use super::{Message, ProvenanceLayout, ScopeId, StateEntry, StateStore};
 use crate::shards;
 use anyhow::Context;
 use camino::{Utf8Path, Utf8PathBuf};
+use provenance_core::protocol::read_failure::{shown_file, UnparsableStateFile};
 use serde::de::DeserializeOwned;
-
-/// A stored line that is not one record of its family.
-///
-/// `serde_json` reports a position inside the one line it was given, which
-/// reads as "line 1" for every row; the shard path and the row number are
-/// what locate the fault. The display gives the path below the state
-/// directory, so check output and a refusal name the same place.
-#[derive(Debug, thiserror::Error)]
-#[error("{} line {line}: {message}", state_relative(path))]
-pub struct StateLineInvalid {
-    pub path: Utf8PathBuf,
-    pub line: u64,
-    pub message: String,
-}
-
-impl StateLineInvalid {
-    /// The shard path below the state directory, or only its file name when
-    /// the shard is not below a state directory. A refusal that leaves the
-    /// host gives this value and never an absolute path.
-    pub fn file(&self) -> String {
-        state_file(&self.path)
-    }
-
-    /// The first unparsable state line in the cause chain of `error`.
-    pub fn find(error: &anyhow::Error) -> Option<&Self> {
-        error.chain().find_map(|cause| cause.downcast_ref::<Self>())
-    }
-}
 
 /// The shard path below the state directory, or only its file name when the
 /// shard is not below a state directory.
 pub fn state_file(path: &Utf8Path) -> String {
-    below_state(path)
-        .or_else(|| path.file_name().map(str::to_owned))
-        .unwrap_or_default()
+    shown_file(path, None)
 }
 
-/// Names the shard and its line when a stored line is not one JSON record.
+/// The refusal of the file at `path`, which does not parse at `line`.
+///
+/// The refusal gives a path that a person can find and never an absolute path.
+/// Each file of a store is below `<root>/.provenance`, where `<root>` is the
+/// root of the store, so the root of a file below a `.provenance` directory is
+/// the parent of that directory. A file that no store holds, such as a
+/// `merge-jsonl` input, is in the project of the working directory when it is
+/// below the root of that project.
+pub fn unparsable(
+    path: &Utf8Path,
+    line: u64,
+    message: String,
+    correction: Option<String>,
+) -> UnparsableStateFile {
+    let absolute = std::path::absolute(path)
+        .ok()
+        .and_then(|absolute| Utf8PathBuf::from_path_buf(absolute).ok());
+    let path = absolute.as_deref().unwrap_or(path);
+    let repository = store_root(path)
+        .map(Utf8Path::to_path_buf)
+        .or_else(working_project);
+    UnparsableStateFile::new(path, repository.as_deref(), line, message, correction)
+}
+
+/// The root of the store that holds `path`: the parent of the nearest
+/// `.provenance` directory above `path`.
+fn store_root(path: &Utf8Path) -> Option<&Utf8Path> {
+    path.ancestors()
+        .find(|ancestor| ancestor.file_name() == Some(".provenance"))
+        .and_then(Utf8Path::parent)
+}
+
+/// The project of the working directory, by the rule of a repository open.
+fn working_project() -> Option<Utf8PathBuf> {
+    let directory = std::env::current_dir().ok()?;
+    let directory = Utf8PathBuf::from_path_buf(directory).ok()?;
+    crate::layout::enclosing_project(&directory).map(Utf8Path::to_path_buf)
+}
+
+/// The parse messages of a message row whose `actor` is missing or blank.
+const MESSAGE_ACTOR_FAULTS: [&str; 2] = ["missing field `actor`", "the field `actor` is blank"];
+
+/// The step that corrects a message row whose `actor` is missing or blank.
+const MESSAGE_ACTOR_CORRECTION: &str = "To correct this fault, add the field actor to this \
+    line, with the actor that wrote the Message. If that actor is not known, use the actor \
+    authoring.";
+
+/// Names the shard and its line when a stored line is not one JSON record. A message row
+/// with no actor or a blank actor gets the step that corrects that line.
 pub fn located(path: &Utf8Path, line_number: usize, error: &serde_json::Error) -> anyhow::Error {
-    let text = error.to_string();
-    let message = text
-        .rfind(" at line ")
-        .map_or(text.as_str(), |at| &text[..at]);
-    crate::refusal::state_fault(&ShardLine::new(path, line_number), message.to_owned())
-}
-
-/// The shard path below the state directory, with `/` between its parts on
-/// every platform. A shard path joins native separators to a family suffix
-/// that has `/`, so the plain display mixes the two on Windows.
-fn state_relative(path: &Utf8Path) -> String {
-    below_state(path).unwrap_or_else(|| path.to_string())
-}
-
-fn below_state(path: &Utf8Path) -> Option<String> {
-    let components: Vec<&str> = path.iter().collect();
-    components
-        .windows(2)
-        .rposition(|pair| pair == [".provenance", "state"])
-        .map(|at| components[at + 2..].join("/"))
-}
-
-pub fn parse_line(
-    path: &Utf8Path,
-    line_number: usize,
-    line: &str,
-) -> anyhow::Result<serde_json::Value> {
-    serde_json::from_str(line).map_err(|error| located(path, line_number, &error))
-}
-
-/// The one place a stored line becomes a record.
-///
-/// Every reader in this module lands here: [`read_records`] carries the
-/// families, and [`read_message_shard_lines`] carries messages. A field that
-/// the record type does not know is ignored. A family that does not pass
-/// through this function is not read at all.
-///
-/// The caller has already turned the line into a [`serde_json::Value`],
-/// because some of them look at it first.
-fn record_from_line<T: DeserializeOwned>(
-    path: &Utf8Path,
-    line_number: usize,
-    value: serde_json::Value,
-) -> anyhow::Result<T> {
-    ensure_no_legacy_retirement(path, line_number, &value)?;
-    serde_json::from_value(value).map_err(|error| located(path, line_number, &error))
-}
-
-/// Refuses a stored record that still holds the removed `retired` field, as
-/// `invalid_state_file` at its line.
-pub fn ensure_no_legacy_retirement(
-    path: &Utf8Path,
-    line_number: usize,
-    value: &serde_json::Value,
-) -> anyhow::Result<()> {
-    let Some(record) = value.as_object() else {
-        return Ok(());
-    };
-    if !record.contains_key("retired") {
-        return Ok(());
+    let at = ShardLine::new(path, line_number);
+    let message = parse_message(error);
+    if is_message_month_shard(path) && MESSAGE_ACTOR_FAULTS.contains(&message.as_str()) {
+        return crate::refusal::corrected_state_fault(&at, message, MESSAGE_ACTOR_CORRECTION);
     }
-    let name = record
-        .get("id")
-        .and_then(serde_json::Value::as_str)
-        .map_or_else(|| "record".to_string(), |id| format!("record {id}"));
-    Err(crate::refusal::state_fault(
-        &ShardLine::new(path, line_number),
-        format!(
-            "{name} contains legacy field `retired`; canonical JSONL requires \
-             record-deletion migration 026 before this build can read it"
-        ),
-    ))
+    crate::refusal::state_fault(&at, message)
+}
+
+/// The message of a serde error with no position, because the refusal gives
+/// the line itself.
+pub fn parse_message(error: &serde_json::Error) -> String {
+    let text = error.to_string();
+    text.rfind(" at line ")
+        .map_or(text.as_str(), |at| &text[..at])
+        .to_owned()
 }
 
 /// The records of the shard at `path`, read through `store`; no records
@@ -134,19 +96,17 @@ fn read_records<T: DeserializeOwned>(
 }
 
 /// The one loop over the lines of a shard: each line becomes a record with
-/// its line.
+/// its line, through the line reader that the writes also use. A line that
+/// the reader refuses refuses the read.
 fn records_of<T: DeserializeOwned>(
     path: &Utf8Path,
     contents: &str,
 ) -> anyhow::Result<Vec<(T, ShardLine)>> {
-    contents
-        .lines()
-        .enumerate()
-        .map(|(index, line)| {
-            let value = parse_line(path, index + 1, line)?;
+    crate::jsonl::numbered_lines(contents.as_bytes())
+        .map(|(number, line)| {
             Ok((
-                record_from_line(path, index + 1, value)?,
-                ShardLine::new(path, index + 1),
+                crate::jsonl::record_of_line(path, number, line)?,
+                ShardLine::new(path, number),
             ))
         })
         .collect()
@@ -164,6 +124,12 @@ pub fn read_jsonl_located<T: DeserializeOwned>(
     })
 }
 
+/// The `id` member of a stored line, of any JSON type.
+#[derive(serde::Deserialize)]
+struct Identified {
+    id: Option<serde_json::Value>,
+}
+
 /// A stored record of the shard at `path` that does not agree with itself or
 /// with another record. The refusal is `invalid_state_file` at the second
 /// line with the id `id` when the shard holds it twice, else at its only
@@ -178,10 +144,10 @@ pub fn record_fault(
     message: String,
 ) -> anyhow::Error {
     // An error of the second read is not given: it would replace the fault.
-    let rows = read_jsonl_located::<serde_json::Value>(store, path).unwrap_or_default();
+    let rows = read_jsonl_located::<Identified>(store, path).unwrap_or_default();
     let mut lines = rows
         .into_iter()
-        .filter(|(row, _)| row.get("id").and_then(serde_json::Value::as_str) == Some(id))
+        .filter(|(row, _)| row.id.as_ref().and_then(serde_json::Value::as_str) == Some(id))
         .map(|(_, line)| line);
     let first = lines.next();
     match lines.next().or(first) {
@@ -203,13 +169,6 @@ pub(super) fn read_jsonl_held<T: DeserializeOwned>(
     path: &Utf8Path,
 ) -> anyhow::Result<Vec<T>> {
     read_records(store, path)
-}
-
-pub(super) fn read_ideation_landings<T: DeserializeOwned>(
-    store: &StateStore,
-    path: &Utf8Path,
-) -> anyhow::Result<Vec<T>> {
-    store.state_path_access(path, |held| read_records(held, path))
 }
 
 fn read_message_shard_lines<T: DeserializeOwned>(

@@ -5,6 +5,7 @@ pub(super) mod dispositions;
 pub(super) mod legacy_audit;
 pub(super) mod lifecycle;
 pub(super) mod proposals;
+pub(super) mod reviewers;
 pub(super) mod synthesis;
 pub(super) mod withdrawals;
 
@@ -63,6 +64,20 @@ pub enum CanonicalArtifactType {
 impl CanonicalArtifactType {
     pub fn parse(value: &str) -> anyhow::Result<Self> {
         parse_enum_word(value)
+    }
+}
+
+/// A canonical artifact names a graph record; this is the kind it names.
+impl From<CanonicalArtifactType> for NodeType {
+    fn from(artifact_type: CanonicalArtifactType) -> Self {
+        match artifact_type {
+            CanonicalArtifactType::Source => Self::Source,
+            CanonicalArtifactType::Requirement => Self::Requirement,
+            CanonicalArtifactType::Resolution => Self::Resolution,
+            CanonicalArtifactType::Rule => Self::Rule,
+            CanonicalArtifactType::Topic => Self::Topic,
+            CanonicalArtifactType::Question => Self::Question,
+        }
     }
 }
 

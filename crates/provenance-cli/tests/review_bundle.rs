@@ -4,7 +4,7 @@
 //! CLI with it. Set `PROVENANCE_REVIEW_ARCHIVE` to a saved archive, or allow
 //! authenticated `gh run download` access, then run with `--ignored`.
 
-#[path = "review_bundle/archive.rs"]
+#[path = "support/bundle_archive.rs"]
 mod archive;
 #[path = "review_bundle/pin.rs"]
 mod pin;
@@ -84,7 +84,7 @@ fn retain_directory(source: &Path, destination: &Path) -> std::io::Result<()> {
 
 fn request(host: &Value, method: &str, path: &str, auth: bool) -> ureq::Request {
     let request = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(5))
+        .timeout(review_host_support::waits::LIMIT)
         .build()
         .request(
             method,

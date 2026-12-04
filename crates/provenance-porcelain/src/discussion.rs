@@ -2,6 +2,7 @@
 
 use crate::action::{Action, ActionError};
 use provenance_core::{
+    actor_input::ActorInput,
     protocol::{Stamp, Stamped},
     threads::{
         Discussion, DiscussionConversationResult, DiscussionResultPage, DiscussionStatus,
@@ -85,23 +86,30 @@ fn remove_unused_definitions(schema: &mut Value) {
     }
 }
 
-/// The input of the discussions command with an action argument: the two Discussion
-/// reads. Without the action argument, the command lists Discussions.
-pub fn action_input() -> crate::action_input::ActionInput {
-    crate::action_input::ActionInput::new(Some(Action::Discussions.as_str()))
-        .with_action(
-            Action::Discussions.as_str(),
-            input_schema(Action::Discussions),
-        )
-        .with_action(
-            Action::Discussion.as_str(),
-            input_schema(Action::Discussion),
-        )
+/// The Discussion reads of the discussions command, in order: the list, then the read of
+/// one Discussion.
+const READS: [Action; 2] = [Action::Discussions, Action::Discussion];
+
+/// The read that the discussions command selects without an action argument: the first of
+/// its reads that `granted` grants. No granted read gives no read.
+pub fn default_read(granted: impl Fn(Action) -> bool) -> Option<Action> {
+    READS.into_iter().find(|action| granted(*action))
 }
 
-/// The flat input schema of the discussions command with an action argument.
-pub fn action_input_schema() -> serde_json::Value {
-    action_input().schema()
+/// The input of the discussions command with an action argument that offers each read that
+/// `granted` grants. Without the action argument, the command runs [`default_read`]. No
+/// granted read gives no input.
+pub fn action_input(granted: impl Fn(Action) -> bool) -> Option<crate::action_input::ActionInput> {
+    let default = default_read(&granted)?;
+    let input = crate::action_input::ActionInput::new(Some(default.as_str()));
+    Some(
+        READS
+            .into_iter()
+            .filter(|action| granted(*action))
+            .fold(input, |input, action| {
+                input.with_action(action.as_str(), input_schema(action))
+            }),
+    )
 }
 
 /// The field of the port request that the target fills: the record parent or the
@@ -147,7 +155,12 @@ pub struct ConversationInput {
 #[serde(deny_unknown_fields)]
 pub struct StartInput {
     pub parent: ThreadParent,
-    pub actor: String,
+    #[serde(
+        default,
+        skip_serializing_if = "ActorInput::is_absent",
+        serialize_with = "ActorInput::serialize_given"
+    )]
+    pub actor: ActorInput,
     pub declared_by: Option<String>,
     pub role: MessageRole,
     pub body: String,
@@ -158,7 +171,12 @@ pub struct StartInput {
 #[serde(deny_unknown_fields)]
 pub struct ReplyInput {
     pub discussion_id: StableId,
-    pub actor: String,
+    #[serde(
+        default,
+        skip_serializing_if = "ActorInput::is_absent",
+        serialize_with = "ActorInput::serialize_given"
+    )]
+    pub actor: ActorInput,
     pub declared_by: Option<String>,
     pub expected_version: u64,
     pub role: MessageRole,
@@ -352,13 +370,14 @@ pub fn render_readable(outcome: &DiscussionOutcome) -> String {
             )];
             for entry in &result.entries {
                 lines.push(format!(
-                    "- {} parent={} {} status={} version={} truncated={}\n  {}",
+                    "- {} parent={} {} status={} version={} truncated={} actor={}\n  {}",
                     entry.discussion_id.as_str(),
                     entry.parent.node_type.as_str(),
                     entry.parent.node_id.as_str(),
                     status_word(entry.status),
                     entry.version,
                     entry.excerpt_truncated,
+                    entry.actor,
                     entry.opening_excerpt
                 ));
             }
@@ -387,9 +406,10 @@ pub fn render_readable(outcome: &DiscussionOutcome) -> String {
             )];
             for message in &result.messages.entries {
                 lines.push(format!(
-                    "- message {} role={:?}\n  {}",
+                    "- message {} role={:?} actor={}\n  {}",
                     message.id.as_str(),
                     message.role,
+                    message.actor,
                     message.body
                 ));
             }

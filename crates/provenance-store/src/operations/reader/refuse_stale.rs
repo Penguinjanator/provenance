@@ -2,15 +2,21 @@
 
 use super::freshness::{self, Check, Freshness};
 use super::{ReadRefusal, ReadSnapshot};
+use crate::cache::view_stored_digests;
+#[cfg(feature = "host")]
 use crate::cache::{scope_ids, unit_stored_digest, units_for};
-use crate::layout::ProvenanceLayout;
+#[cfg(feature = "host")]
 use crate::publication::publication_guard;
 use crate::read_database::{SqlColumns, Transaction};
 use crate::repository::Repository;
 use provenance_core::protocol::StampPolicy;
-use provenance_core::ScopeId;
 use provenance_macros::rule;
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+
+/// The freshness step of a `refuse_stale` read.
+type FreshnessFuture<'r> = Pin<Box<dyn Future<Output = anyhow::Result<Freshness>> + Send + 'r>>;
 
 /// A unit whose live bytes differ from the stored projection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,19 +35,37 @@ pub(super) fn describe_moved(moved: &[MovedUnit]) -> String {
 }
 
 /// The policy compares hashes without changing projection rows or revisions.
-/// The guard is taken before the read opens the database, and the read
-/// holds it until the hashes are compared.
+/// Over a folder, the guard is taken before the read opens the database,
+/// and the read holds it until the hashes are compared. A folder whose
+/// guard this process cannot take is hashed twice with no lock, and the two
+/// passes must agree. Any other storage gives one consistent view of its
+/// state, so the read takes no guard and hashes the view once.
 #[rule("rule_refuse_stale_writes_no_revision")]
-pub(super) async fn run(repository: &Repository) -> anyhow::Result<Freshness> {
-    let guard = match publication_guard(repository).await {
-        Ok(guard) => Some(guard),
-        Err(error) if crate::cache::permission_failure(repository.layout(), &error) => None,
-        Err(error) => return Err(error),
-    };
-    Ok(Freshness {
-        check: Check::Stale(guard),
-        policy: StampPolicy::RefuseStale,
-        error: None,
+pub(super) fn run(repository: &Repository) -> FreshnessFuture<'_> {
+    Box::pin(async move {
+        // A folder is local storage, which needs `host`.
+        #[cfg(feature = "host")]
+        let guard = if repository.has_local_storage() {
+            match publication_guard(repository).await {
+                Ok(guard) => Some(guard),
+                Err(error) if crate::cache::permission_failure(repository.layout(), &error) => None,
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        #[cfg(not(feature = "host"))]
+        let guard = None;
+        let passes = if repository.has_local_storage() && guard.is_none() {
+            2
+        } else {
+            1
+        };
+        Ok(Freshness {
+            check: Check::Stale { guard, passes },
+            policy: StampPolicy::RefuseStale,
+            failure: None,
+        })
     })
 }
 
@@ -49,17 +73,15 @@ pub(super) async fn run(repository: &Repository) -> anyhow::Result<Freshness> {
 #[rule("rule_refuse_stale_names_the_moved_units")]
 pub(super) async fn check(
     mut transaction: Transaction,
-    layout: &ProvenanceLayout,
-    scope: &ScopeId,
-    repeat_hash: bool,
+    repository: &Repository,
+    passes: usize,
 ) -> anyhow::Result<ReadSnapshot> {
+    let layout = repository.layout();
+    let scope = repository.scope();
     freshness::ensure_current_schema(&mut transaction, layout).await?;
     let snapshot = ReadSnapshot::open(transaction, scope)
         .await?
-        .ok_or_else(|| ReadRefusal::NoProjection {
-            database: layout.cache_db_path(),
-            because: String::new(),
-        })?;
+        .ok_or_else(|| ReadRefusal::NoProjection { cause: None })?;
     let stored: BTreeMap<String, String> = snapshot
         .transaction()
         .await
@@ -71,11 +93,11 @@ pub(super) async fn check(
         .iter()
         .map(|row| Ok((row.text(0)?.to_owned(), row.text(1)?.to_owned())))
         .collect::<anyhow::Result<_>>()?;
-    // Without a guard, two complete passes must match this same stored revision.
-    // Each pass reads the scope list again. A missing lock or a recovery marker
-    // does not prevent a consistent read-only image from answering.
-    for _ in 0..if repeat_hash { 2 } else { 1 } {
-        let moved = moved_units(layout, stored.clone())?;
+    // A folder with no guard is hashed in two complete passes, which must match this
+    // same stored revision. Each pass reads the scope list again. A missing lock or a
+    // recovery marker does not prevent a consistent read-only image from answering.
+    for _ in 0..passes {
+        let moved = moved_units(repository, stored.clone())?;
         if !moved.is_empty() {
             return Err(ReadRefusal::Stale {
                 database: layout.cache_db_path(),
@@ -91,26 +113,14 @@ pub(super) async fn check(
 }
 
 fn moved_units(
-    layout: &ProvenanceLayout,
+    repository: &Repository,
     mut stored: BTreeMap<String, String>,
 ) -> anyhow::Result<Vec<MovedUnit>> {
-    let state_dir = layout.state_dir();
-    let scopes = scope_ids(&state_dir)?;
     let mut moved = Vec::new();
-    for unit in units_for(&scopes) {
-        let live =
-            unit_stored_digest(&state_dir, &unit).map_err(|error| ReadRefusal::UnitUnreadable {
-                unit: unit.name(),
-                path: error.path,
-                error: format!("{:#}", error.error),
-            })?;
-        let stored = stored.remove(&unit.name()).unwrap_or_default();
+    for (unit, live) in live_digests(repository)? {
+        let stored = stored.remove(&unit).unwrap_or_default();
         if stored != live {
-            moved.push(MovedUnit {
-                unit: unit.name(),
-                stored,
-                live,
-            });
+            moved.push(MovedUnit { unit, stored, live });
         }
     }
     moved.extend(stored.into_iter().map(|(unit, stored)| MovedUnit {
@@ -120,4 +130,38 @@ fn moved_units(
     }));
     moved.sort_by(|left, right| left.unit.cmp(&right.unit));
     Ok(moved)
+}
+
+/// The stored digest of each unit of the canonical state, by unit name.
+///
+/// The state of a folder is read from its files with no lock. The state of
+/// any other storage is read from one view of the storage.
+fn live_digests(repository: &Repository) -> anyhow::Result<Vec<(String, String)>> {
+    // A folder is local storage, which needs `host`.
+    #[cfg(feature = "host")]
+    if repository.has_local_storage() {
+        return folder_digests(&repository.layout().state_dir());
+    }
+    view_stored_digests(
+        &repository.layout().manifest_path(),
+        &repository.storage().read_view()?,
+    )
+}
+
+/// The stored digest of each unit of the state files under `state_dir`.
+#[cfg(feature = "host")]
+fn folder_digests(state_dir: &camino::Utf8Path) -> anyhow::Result<Vec<(String, String)>> {
+    units_for(&scope_ids(state_dir)?)
+        .into_iter()
+        .map(|unit| {
+            let live = unit_stored_digest(state_dir, &unit).map_err(|error| {
+                ReadRefusal::UnitUnreadable {
+                    unit: unit.name(),
+                    path: error.path,
+                    error: format!("{:#}", error.error),
+                }
+            })?;
+            Ok((unit.name(), live))
+        })
+        .collect()
 }

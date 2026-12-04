@@ -5,13 +5,16 @@
 //! open, and gives out stores. An operation takes the handle; it does not
 //! discover, canonicalize or re-read settings itself.
 
+use crate::cache::{CatchUpRunning, PassClaim, PassSlot};
 #[cfg(feature = "host")]
 use crate::layout::with_initialized_graph;
-use crate::layout::{GraphNotInitialized, ProvenanceLayout};
+#[cfg(feature = "host")]
+use crate::layout::GraphNotInitialized;
+use crate::layout::ProvenanceLayout;
 use crate::publication::SectionHandle;
 use crate::read_database::ReadDatabase;
 use crate::review::history::FileVersions;
-use crate::settings::{Settings, SettingsError};
+use crate::settings::Settings;
 #[cfg(feature = "host")]
 use crate::stale::revision_scans::KeptScans;
 use crate::state_store::StateStore;
@@ -22,7 +25,6 @@ use crate::write_error::WriteError;
 use camino::Utf8Path;
 #[cfg(feature = "host")]
 use camino::Utf8PathBuf;
-use provenance_core::protocol::failure::{InvalidInputReason, OperationFailure};
 use provenance_core::{Manifest, Scope, ScopeId, Stamp};
 use provenance_macros::{rule, verifies};
 #[cfg(feature = "host")]
@@ -30,9 +32,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 mod identity;
+mod open_failure;
 pub use identity::{
     Clock, IdSource, RandomIds, RepositoryHistory, RepositoryIdentity, SystemClock,
 };
+pub use open_failure::OpenFailure;
 
 /// One opened repository. A clone shares the open; one open per command or host.
 #[derive(Clone, Debug)]
@@ -57,50 +61,14 @@ struct Inner {
     /// repository that `open` makes, or the one that the caller of
     /// `with_storage` gives.
     read_database: Option<Arc<dyn ReadDatabase>>,
+    /// Whether a catch-up pass writes `read_database`. Each handle over the
+    /// same read database shares it.
+    pass: Arc<PassSlot>,
     /// The source scans of the last commit range that a stale or evidence
     /// query of this open read. Each clone of the handle, and each handle
     /// that `with_file_versions` gives, shares them.
     #[cfg(feature = "host")]
     kept_scans: Arc<KeptScans>,
-}
-
-/// Why a repository did not open.
-#[derive(Debug, thiserror::Error)]
-pub enum OpenFailure {
-    #[error("resolve repository `{path}`: {error}")]
-    InvalidRoot {
-        path: String,
-        #[source]
-        error: std::io::Error,
-    },
-    #[error("{}", GraphNotInitialized)]
-    NotInitialized,
-    #[error("unknown scope `{selected}`; declared scopes: {}", .declared.join(", "))]
-    UnknownScope {
-        selected: String,
-        declared: Vec<String>,
-    },
-    #[error(transparent)]
-    Settings(#[from] SettingsError),
-    /// The initialized-graph gate did not complete: an I/O failure, a lock
-    /// failure, a manifest that is not a file, or a manifest that does not parse.
-    #[error("{0:#}")]
-    Io(anyhow::Error),
-}
-
-impl From<OpenFailure> for OperationFailure {
-    fn from(failure: OpenFailure) -> Self {
-        match failure {
-            OpenFailure::InvalidRoot { .. } => Self::InvalidInput {
-                field: None,
-                reason: InvalidInputReason::InvalidValue,
-            },
-            OpenFailure::UnknownScope { .. } => Self::UnknownScope,
-            OpenFailure::NotInitialized | OpenFailure::Settings(_) | OpenFailure::Io(_) => {
-                Self::Internal
-            }
-        }
-    }
 }
 
 /// A request named a scope other than the one the handle selected.
@@ -122,16 +90,15 @@ impl Repository {
     ///
     /// The root is canonicalized, the initialized-graph gate runs once, the
     /// manifest must declare the scope, and the settings file and the
-    /// project dictionary are read once.
+    /// project dictionary are read once, in the section of the gate.
     #[rule("rule_repository_reads_settings_once_at_open")]
     #[cfg(feature = "host")]
     pub fn open(root: impl AsRef<Path>, scope: &str) -> Result<Self, OpenFailure> {
         let root = canonical_root(root.as_ref())?;
         let layout = ProvenanceLayout::new(root.clone());
-        let manifest = with_initialized_graph(&layout, Ok).map_err(gate_failure)?;
+        let (manifest, (settings, dictionary)) = read_in_gate(&layout).map_err(gate_failure)?;
         let scope = declared_scope(&manifest, scope)?.id.clone();
-        let settings = Settings::load(&layout)?;
-        let dictionary = crate::dictionary_reference::load_project_dictionary(&layout);
+        let settings = settings?;
         let history = Arc::new(crate::state_store::GitHistory::new(root.clone()));
         Ok(Self::with_parts(
             RepositoryIdentity::new(root, scope, settings)
@@ -170,8 +137,9 @@ impl Repository {
         let Some(manifest) = view.get(&manifest_key) else {
             return Err(OpenFailure::NotInitialized);
         };
-        let manifest = crate::state_store::manifest_from_bytes(manifest)
-            .map_err(|error| OpenFailure::Io(error.context("failed to parse the manifest")))?;
+        let path = ProvenanceLayout::new(identity.working_tree()).manifest_path();
+        let manifest =
+            crate::state_store::parse_manifest(&path, manifest).map_err(OpenFailure::Io)?;
         declared_scope(&manifest, identity.scope().as_str())?;
         Ok(Self::with_parts(
             identity,
@@ -185,8 +153,9 @@ impl Repository {
     /// This repository with the committed file versions that its record
     /// history reads.
     ///
-    /// A repository that has none reads the Git history of its working
-    /// tree, as one from `open` does. The new handle shares the storage, the
+    /// With `host` a repository that has none reads the Git history of its
+    /// working tree, as one from `open` does; without it, one that has none
+    /// has no committed history. The new handle shares the storage, the
     /// lock, the read database and the kept source scans of this one.
     #[must_use]
     pub fn with_file_versions(&self, versions: Arc<dyn FileVersions>) -> Self {
@@ -198,6 +167,7 @@ impl Repository {
                 section_lock: Arc::clone(&self.inner.section_lock),
                 local: self.inner.local,
                 read_database: self.inner.read_database.clone(),
+                pass: Arc::clone(&self.inner.pass),
                 #[cfg(feature = "host")]
                 kept_scans: Arc::clone(&self.inner.kept_scans),
             }),
@@ -215,6 +185,7 @@ impl Repository {
         Self {
             inner: Arc::new(Inner {
                 layout: ProvenanceLayout::new(identity.working_tree().to_owned()),
+                pass: PassSlot::of(read_database.as_ref()),
                 read_database,
                 identity,
                 storage,
@@ -245,18 +216,7 @@ impl Repository {
         if let Some(root) = root {
             return Self::open(cwd.join(root), scope);
         }
-        let found = cwd
-            .ancestors()
-            .find(|ancestor| {
-                ancestor
-                    .join(".provenance")
-                    .join("state")
-                    .join("manifest.json")
-                    .is_file()
-                    || ancestor.join(".git").exists()
-            })
-            .unwrap_or(cwd.as_path())
-            .to_path_buf();
+        let found = crate::layout::enclosing_project(&cwd).unwrap_or(&cwd);
         Self::open(found, scope)
     }
 
@@ -347,6 +307,13 @@ impl Repository {
             .read_database
             .as_deref()
             .ok_or_else(|| crate::refusal::fault!("this repository has no read database"))
+    }
+
+    /// The claim of the one catch-up pass that writes the read database, or
+    /// the refusal at once when another pass holds it. Each handle over the
+    /// same read database shares the claim.
+    pub(crate) fn claim_catch_up(&self) -> Result<PassClaim, CatchUpRunning> {
+        self.inner.pass.claim()
     }
 
     /// The lock that serializes the sections of this repository.
@@ -463,6 +430,26 @@ fn canonical_root(path: &Path) -> Result<Utf8PathBuf, OpenFailure> {
         .map_err(|_| invalid(std::io::Error::other("is not UTF-8")))
 }
 
+/// The settings file and the project dictionary that an open reads.
+#[cfg(feature = "host")]
+type OpenFiles = (
+    Result<Settings, crate::settings::SettingsError>,
+    Option<crate::dictionary_reference::ProjectDictionary>,
+);
+
+/// The manifest, the settings file and the project dictionary of `layout`,
+/// read in the publication section of the initialized-graph gate, so that a
+/// write cannot replace the settings file or the dictionary during the read.
+#[rule("rule_open_reads_settings_in_the_section")]
+#[cfg(feature = "host")]
+fn read_in_gate(layout: &ProvenanceLayout) -> anyhow::Result<(Manifest, OpenFiles)> {
+    with_initialized_graph(layout, |manifest| {
+        let settings = Settings::load(layout);
+        let dictionary = crate::dictionary_reference::load_project_dictionary(layout);
+        Ok((manifest, (settings, dictionary)))
+    })
+}
+
 #[cfg(feature = "host")]
 fn gate_failure(error: anyhow::Error) -> OpenFailure {
     if error.downcast_ref::<GraphNotInitialized>().is_some() {
@@ -472,6 +459,10 @@ fn gate_failure(error: anyhow::Error) -> OpenFailure {
     }
 }
 
+#[cfg(all(test, feature = "host"))]
+mod one_key_stop_tests;
+#[cfg(all(test, feature = "host"))]
+mod open_section_tests;
 #[cfg(test)]
 #[cfg(feature = "host")]
 mod stage_recovery_tests;

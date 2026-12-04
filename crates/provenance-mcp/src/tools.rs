@@ -17,10 +17,12 @@ mod notify;
 mod read_only;
 pub use api::{call as call_api, lowercase_method, tool as api_tool};
 pub use change::{
-    input as change_input, refusal as change_refusal, run as call_change, tool as change_tool,
+    commands as change_commands, notify as change_notify, run as call_change, tool as change_tool,
+    Actions as ChangeActions, Route as ChangeRoute,
 };
 pub use discussions::{
-    refusal as discussions_refusal, run as call_discussion, tool as discussions_tool,
+    input as discussions_input, refusal as discussions_refusal, run as call_discussion,
+    tool as discussions_tool,
 };
 pub use read_only::get_refusal;
 
