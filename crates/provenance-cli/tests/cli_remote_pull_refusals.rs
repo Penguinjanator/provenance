@@ -149,7 +149,7 @@ fn a_first_pull_keeps_a_gitignore_of_other_content_and_is_refused() {
 
 /// Runs `git` in `dir` with a made-up author.
 fn git(dir: &std::path::Path, args: &[&str]) {
-    let output = std::process::Command::new("git")
+    let output = provenance_store::git_process::git()
         .current_dir(dir)
         .args([
             "-c",
