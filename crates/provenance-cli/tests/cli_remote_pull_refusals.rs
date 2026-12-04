@@ -177,7 +177,14 @@ fn a_first_pull_into_a_repository_that_tracks_state_files_is_refused() {
     git(dir.path(), &["add", "."]);
     git(dir.path(), &["commit", "--quiet", "-m", "state"]);
     std::fs::remove_file(&manifest).unwrap();
-    let before = files_outside_cache(dir.path());
+    // A Git read can write the stat cache of its index, so the files of Git
+    // are left out.
+    let outside_git = || {
+        let mut files = files_outside_cache(dir.path());
+        files.retain(|path, _| !path.starts_with(".git/"));
+        files
+    };
+    let before = outside_git();
 
     let output = pull(&repo, &hosted.address("st"));
 
@@ -191,5 +198,5 @@ fn a_first_pull_into_a_repository_that_tracks_state_files_is_refused() {
         stderr.contains("git rm -r --cached .provenance/state"),
         "{stderr}"
     );
-    assert_eq!(files_outside_cache(dir.path()), before);
+    assert_eq!(outside_git(), before);
 }
