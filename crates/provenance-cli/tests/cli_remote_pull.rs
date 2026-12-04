@@ -2,7 +2,7 @@
 //!
 //! No Rule binds these tests: the Rules of a hosted graph are proposed to
 //! the owner of the graph, who writes them first. The tests pin the
-//! behaviour of the pull until then.
+//! behaviour of the pull.
 
 use crate::support::hosted_project::{
     files_below, graph_files, graph_in_files, provenance, revision, text, HostedProject, KEY,

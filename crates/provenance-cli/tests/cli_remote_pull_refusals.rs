@@ -3,18 +3,18 @@
 //!
 //! No Rule binds these tests: the Rules of a hosted graph are proposed to
 //! the owner of the graph, who writes them first. The tests pin the
-//! behaviour of the pull until then.
+//! behaviour of the pull.
 
 use crate::cli_remote_pull::{empty_repository, pull};
 use crate::support::hosted_project::{
-    files_below, files_outside_cache, graph_in_files, provenance, revision, text, HostedProject,
-    KEY,
+    directories_outside_cache, files_below, files_outside_cache, graph_in_files, provenance,
+    revision, text, HostedProject, KEY,
 };
 use std::collections::BTreeMap;
 
 /// A pull that exits 1 with `said` in its error text, and that wrote no
 /// file into the repository at `dir`.
-fn refused_with_no_file(output: &std::process::Output, said: &str, dir: &std::path::Path) {
+pub fn refused_with_no_file(output: &std::process::Output, said: &str, dir: &std::path::Path) {
     let stderr = text(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains(said), "{stderr}");
@@ -40,6 +40,14 @@ fn an_address_that_can_give_the_key_away_is_refused_before_a_request() {
         (
             "ftp://example.com/projects/st".to_owned(),
             "is not an https address",
+        ),
+        (
+            "http://localhost.evil/projects/st".to_owned(),
+            "the project address http://localhost.evil/projects/st is not an https address",
+        ),
+        (
+            "http://127.0.0.1@evil/projects/st".to_owned(),
+            "the project address names a user or a password",
         ),
     ];
 
@@ -98,6 +106,7 @@ fn a_first_pull_that_fails_leaves_the_directory_as_it_was() {
     let output = pull(&repo, &hosted.address("st"));
 
     refused_with_no_file(&output, "a:b.jsonl", dir.path());
+    assert_eq!(directories_outside_cache(dir.path()), [".provenance"]);
     let init = provenance(
         &repo,
         &[
@@ -199,4 +208,58 @@ fn a_first_pull_into_a_repository_that_tracks_state_files_is_refused() {
         "{stderr}"
     );
     assert_eq!(outside_git(), before);
+}
+
+/// A first pull whose marker write after the set fails: a file size limit
+/// of one 512-byte block takes the marker with no revision and refuses it
+/// with its revision. A process that ignores SIGXFSZ gets an error from
+/// that write. Windows has no file size limit, so the test is Unix only.
+#[cfg(unix)]
+#[test]
+fn a_first_pull_whose_revision_write_fails_leaves_a_copy_that_refuses_writes() {
+    let state: BTreeMap<String, Vec<u8>> =
+        [("manifest.json".to_owned(), b"{\"scopes\":[]}".to_vec())].into();
+    let hosted = HostedProject::start();
+    let name = "p".repeat(512 - 20 - hosted.address("").len());
+    hosted.project(&name, KEY, Some(state.clone()));
+    let address = hosted.address(&name);
+    let marker = |copy: serde_json::Value| {
+        let mut bytes = serde_json::to_vec_pretty(&copy).unwrap();
+        bytes.push(b'\n');
+        bytes
+    };
+    let begun = marker(serde_json::json!({"project": address}));
+    assert_eq!(begun.len(), 512);
+    let (dir, repo) = empty_repository();
+
+    let output = std::process::Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\""])
+        .arg(assert_cmd::cargo::cargo_bin("provenance"))
+        .args(["pull", "--project", &address, "--repo", &repo])
+        .current_dir(&repo)
+        .env("PROVENANCE_KEY", KEY)
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert_eq!(files_below(&dir.path().join(".provenance/state")), state);
+    let marker_path = dir.path().join(".provenance/remote.json");
+    assert_eq!(std::fs::read(&marker_path).unwrap(), begun);
+    let write = provenance(
+        &repo,
+        &["materialize", "--repo", &repo, "--format", "json"],
+        None,
+    );
+    assert_eq!(write.status.code(), Some(1), "{}", text(&write.stdout));
+    let refusal: serde_json::Value = serde_json::from_slice(&write.stderr)
+        .unwrap_or_else(|error| panic!("{error}: {}", text(&write.stderr)));
+    assert_eq!(refusal["error"]["kind"], "remote_graph", "{refusal}");
+
+    let output = pull(&repo, &address);
+
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(
+        std::fs::read(&marker_path).unwrap(),
+        marker(serde_json::json!({"project": address, "revision": revision(&state)}))
+    );
 }

@@ -95,10 +95,11 @@ pub fn pull(input: &PullInput, context: &BoundContext) -> anyhow::Result<PullOut
     }
 }
 
-/// The project address without a final `/`. An `https` address is taken,
-/// and an `http` address only for a loopback host, so that the key does
-/// not cross a network in clear text. An address with a user, a password,
-/// a query or a fragment is refused.
+/// The project address as the URL parser writes it, without a final `/`:
+/// a scheme or a host in upper case names the same project as in lower
+/// case. An `https` address is taken, and an `http` address only for a
+/// loopback host, so that the key does not cross a network in clear text.
+/// An address with a user, a password, a query or a fragment is refused.
 fn project_address(project: &str) -> anyhow::Result<String> {
     let address = project.trim_end_matches('/');
     let parsed = url::Url::parse(address)
@@ -132,7 +133,7 @@ fn project_address(project: &str) -> anyhow::Result<String> {
              only for a loopback host, because http sends the project key in clear text"
         );
     }
-    Ok(address.to_owned())
+    Ok(parsed.as_str().trim_end_matches('/').to_owned())
 }
 
 /// The project key from the environment. A key that a header cannot carry

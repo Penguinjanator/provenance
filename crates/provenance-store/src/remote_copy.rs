@@ -192,29 +192,37 @@ pub struct Installed {
 /// write keeps the last copy. The checks of a first pull, the marker and
 /// the set all run in that section. The marker names the project before
 /// the first key of a new copy lands, and names the revision after the set
-/// lands. When a first pull fails, it removes the marker and the
-/// `.gitignore` that it wrote. A repository that keeps its graph in its own
-/// files is refused, and nothing changes in it.
+/// lands. When the set of a first pull does not land, the pull removes the
+/// marker and the `.gitignore` that it wrote. When the set lands and the
+/// marker write after it fails, the marker keeps no revision: the copy
+/// refuses writes, and the next pull completes it. A repository that keeps
+/// its graph in its own files is refused, and nothing changes in it.
 pub fn install(root: &Utf8Path, project: &str, state: &PulledState) -> anyhow::Result<Installed> {
     let layout = ProvenanceLayout::new(root);
     crate::publication::with_repository_publication(&layout, |_| {
-        if RemoteCopy::of(&layout)?.is_some() {
-            return land(&layout, project, state);
-        }
-        first_copy::ensure_place(&layout)?;
-        let written = first_copy::begin(&layout, project)?;
-        land(&layout, project, state).inspect_err(|_| written.undo(&layout))
+        let installed = if RemoteCopy::of(&layout)?.is_some() {
+            land(&layout, state)?
+        } else {
+            first_copy::ensure_place(&layout)?;
+            let written = first_copy::begin(&layout, project)?;
+            // A publish that fails lands no key, so the undo removes only
+            // the files of `begin`.
+            land(&layout, state).inspect_err(|_| written.undo(&layout))?
+        };
+        write_marker(
+            &layout,
+            &RemoteCopy {
+                project: project.to_owned(),
+                revision: Some(state.revision().to_owned()),
+            },
+        )?;
+        Ok(installed)
     })
 }
 
 /// Lands the keys of `state` that the state directory does not hold, and
-/// deletes the keys that `state` does not hold. Then the marker names the
-/// revision of `state`.
-fn land(
-    layout: &ProvenanceLayout,
-    project: &str,
-    state: &PulledState,
-) -> anyhow::Result<Installed> {
+/// deletes the keys that `state` does not hold.
+fn land(layout: &ProvenanceLayout, state: &PulledState) -> anyhow::Result<Installed> {
     let storage = LocalStateStorage::new(layout.clone());
     let current = storage.read_view()?;
     let mut writes = WriteSet::new(Atomicity::WholeSet);
@@ -239,13 +247,6 @@ fn land(
             .publish(writes.on_base(Arc::new(current)))
             .map_err(crate::write_error::publish_failure)?;
     }
-    write_marker(
-        layout,
-        &RemoteCopy {
-            project: project.to_owned(),
-            revision: Some(state.revision().to_owned()),
-        },
-    )?;
     Ok(installed)
 }
 

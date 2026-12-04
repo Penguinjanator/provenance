@@ -235,6 +235,9 @@ file, to the output or to an error text. The project address must be an
 `https` address. An `http` address is taken only for a loopback host
 (`localhost`, `127.0.0.1` or `::1`), because `http` sends the key in clear
 text. An address with a user, a password, a query or a fragment is refused.
+The pull does not follow a redirect. The copy keeps the address in the form
+of the URL parser, with no final `/`, so `HTTPS://Host/p` and `https://host/p`
+name the same project.
 
 The pull writes the state below `.provenance/state` as one set, and
 `.provenance/remote.json` with the project address and the revision of the
@@ -245,9 +248,11 @@ writes nothing. A copy whose files changed thus gets the state of the project
 again. An answer that is larger than 64 MiB, or whose revision is not the
 digest of its entries, is refused before a write.
 
-A failed pull keeps the last copy and exits with code 1. A failed first pull
-removes the marker and the `.gitignore` that it wrote, so `provenance init`
-works in the directory as before. A key that the project does not hold (`401`)
+A failed pull keeps the last copy and exits with code 1. When the set of a
+first pull does not land, the pull removes the marker and the `.gitignore`
+that it wrote, so `provenance init` works in the directory as before. When the
+set lands and the write of the revision to the marker fails, the marker keeps
+no revision: the copy refuses writes, and the next pull completes it. A key that the project does not hold (`401`)
 and a project that is not found or holds no graph (`404`) give a text with the
 status and no key.
 

@@ -3,7 +3,7 @@
 //!
 //! No Rule binds these tests: the Rules of a hosted graph are proposed to
 //! the owner of the graph, who writes them first. The tests pin the
-//! behaviour of the copy until then.
+//! behaviour of the copy.
 
 use crate::support::hosted_project::{
     files_below, files_outside_cache, graph_in_files, provenance, text, HostedProject, KEY,

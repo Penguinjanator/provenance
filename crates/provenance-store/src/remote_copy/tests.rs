@@ -2,7 +2,7 @@
 //!
 //! No Rule binds these tests: the Rules of a hosted graph are proposed to
 //! the owner of the graph, who writes them first. The tests pin the checks
-//! of an answer until then.
+//! of an answer.
 
 use super::PulledState;
 use crate::storage::{Revision, StateKey};

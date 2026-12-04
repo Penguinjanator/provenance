@@ -24,6 +24,8 @@ enum Answer {
     Body(Vec<u8>),
     /// `404 unknown_target`: the project holds no graph.
     Missing,
+    /// `302` to this location.
+    Moved(String),
 }
 
 /// One project: its key and its answer.
@@ -54,7 +56,12 @@ pub struct HostedProject {
 
 impl HostedProject {
     pub fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Self::start_on("127.0.0.1:0")
+    }
+
+    /// The stand-in on the socket address `bind`, such as `[::1]:0`.
+    pub fn start_on(bind: &str) -> Self {
+        let listener = TcpListener::bind(bind).unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let shared = Arc::new(Mutex::new(Shared::default()));
         let serving = Arc::clone(&shared);
@@ -74,6 +81,11 @@ impl HostedProject {
     /// Sets the key of project `name`, which answers `200` with `body`.
     pub fn body(&self, name: &str, key: &str, body: Vec<u8>) {
         self.answer(name, key, Answer::Body(body));
+    }
+
+    /// Sets the key of project `name`, which answers `302` to `location`.
+    pub fn moved(&self, name: &str, key: &str, location: String) {
+        self.answer(name, key, Answer::Moved(location));
     }
 
     fn answer(&self, name: &str, key: &str, answer: Answer) {
@@ -192,6 +204,13 @@ fn respond(
         Answer::State(state) => state,
         Answer::Body(body) => return (200, Vec::new(), body.clone()),
         Answer::Missing => return failure(404, "unknown_target"),
+        Answer::Moved(location) => {
+            return (
+                302,
+                vec![("Location".to_owned(), location.clone())],
+                Vec::new(),
+            );
+        }
     };
     let revision = revision(state);
     let etag = format!("\"{revision}\"");
@@ -336,6 +355,26 @@ pub fn graph_files(root: &std::path::Path) -> BTreeMap<String, Vec<u8>> {
         files.insert("../remote.json".to_owned(), marker);
     }
     files
+}
+
+/// Each directory below the repository at `root`, except the query cache and
+/// the directories below it.
+pub fn directories_outside_cache(root: &std::path::Path) -> Vec<String> {
+    let mut directories = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            let below = path.strip_prefix(root).unwrap().to_string_lossy();
+            let below = below.replace('\\', "/");
+            if path.is_dir() && below != ".provenance/cache" {
+                directories.push(below);
+                pending.push(path);
+            }
+        }
+    }
+    directories.sort();
+    directories
 }
 
 /// Each file below the repository at `root`, except the query cache and its
