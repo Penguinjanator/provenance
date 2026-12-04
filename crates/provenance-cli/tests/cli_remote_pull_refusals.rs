@@ -211,12 +211,18 @@ fn a_first_pull_into_a_repository_that_tracks_state_files_is_refused() {
 }
 
 /// A first pull whose marker write after the set fails: a file size limit
-/// of one 512-byte block takes the marker with no revision and refuses it
-/// with its revision. A process that ignores SIGXFSZ gets an error from
-/// that write. Windows has no file size limit, so the test is Unix only.
+/// of 512 bytes takes the marker with no revision and refuses it with its
+/// revision. A process that ignores SIGXFSZ gets an error from that write.
+/// The limit is set in bytes with setrlimit, because the unit of the shell
+/// `ulimit -f` is not the same on each platform: the bash of macOS counts
+/// 1024-byte blocks. Windows has no file size limit, so the test is Unix
+/// only.
 #[cfg(unix)]
 #[test]
 fn a_first_pull_whose_revision_write_fails_leaves_a_copy_that_refuses_writes() {
+    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+    use std::os::unix::process::CommandExt;
+
     let state: BTreeMap<String, Vec<u8>> =
         [("manifest.json".to_owned(), b"{\"scopes\":[]}".to_vec())].into();
     let hosted = HostedProject::start();
@@ -232,14 +238,26 @@ fn a_first_pull_whose_revision_write_fails_leaves_a_copy_that_refuses_writes() {
     assert_eq!(begun.len(), 512);
     let (dir, repo) = empty_repository();
 
-    let output = std::process::Command::new("sh")
-        .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\""])
+    let mut command = std::process::Command::new("sh");
+    command
+        .args(["-c", "trap '' XFSZ; exec \"$0\" \"$@\""])
         .arg(assert_cmd::cargo::cargo_bin("provenance"))
         .args(["pull", "--project", &address, "--repo", &repo])
         .current_dir(&repo)
-        .env("PROVENANCE_KEY", KEY)
-        .output()
-        .unwrap();
+        .env("PROVENANCE_KEY", KEY);
+    let maximum = getrlimit(Resource::Fsize).maximum;
+    // SAFETY: the closure calls only setrlimit, which is safe to call
+    // between fork and exec.
+    unsafe {
+        command.pre_exec(move || {
+            let limit = Rlimit {
+                current: Some(512),
+                maximum,
+            };
+            setrlimit(Resource::Fsize, limit).map_err(std::io::Error::from)
+        });
+    }
+    let output = command.output().unwrap();
 
     assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
     assert_eq!(files_below(&dir.path().join(".provenance/state")), state);
