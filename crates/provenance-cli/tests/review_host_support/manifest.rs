@@ -97,22 +97,16 @@ impl HalfWritten {
 
     /// Replaces the manifest with the first half of `text`, and replaces it again with the
     /// same half each 50 ms, as a writer that is still at work. So a reader that waits for the
-    /// file to stop changing waits until the complete file is in place. When the host has
-    /// opened the first part, the complete file replaces it at the `opens`-th open that comes
-    /// after this call, so the counted opens are only those of the readers that start after
-    /// this call.
-    pub fn in_progress(path: &Path, text: &str, opens: usize) -> Self {
-        let write = Self::start(path, text, usize::MAX);
-        let counts = write.opens.clone();
-        let (manifest, half) = (path.to_path_buf(), text[..text.len() / 2].to_owned());
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(50));
-            let counts = counts.lock().unwrap();
-            if counts.done {
-                break;
-            }
-            super::replace_file(&manifest, &half);
-        });
+    /// file to stop changing waits until the complete file is in place. Returns when the host
+    /// has opened the first part. The complete file comes 300 ms after the next open,
+    /// so that a reader that starts after this call reads the first part, and reads it again.
+    /// Linux merges two open events that come one after the other, so the test does not count
+    /// the opens of the reader.
+    pub fn in_progress(path: &Path, text: &str) -> Self {
+        const AFTER_READ: Duration = Duration::from_millis(300);
+        let root = path.parent().unwrap().parent().unwrap().parent().unwrap();
+        let prepared = root.join("manifest.complete");
+        let mut write = Self::start(path, text, usize::MAX);
         let limit = std::time::Instant::now() + super::waits::LIMIT;
         while write.opens.lock().unwrap().seen == 0 {
             assert!(
@@ -121,9 +115,31 @@ impl HalfWritten {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
-        let mut counts = write.opens.lock().unwrap();
-        counts.complete_at = counts.seen + opens;
-        drop(counts);
+        let counts = write.opens.clone();
+        let base = counts.lock().unwrap().seen;
+        let (send, complete) = std::sync::mpsc::channel();
+        let (manifest, half) = (path.to_path_buf(), text[..text.len() / 2].to_owned());
+        std::thread::spawn(move || {
+            let mut read_at = None;
+            loop {
+                std::thread::sleep(Duration::from_millis(50));
+                let mut counts = counts.lock().unwrap();
+                if counts.done {
+                    break;
+                }
+                if counts.seen > base {
+                    let at = *read_at.get_or_insert_with(std::time::Instant::now);
+                    if at.elapsed() >= AFTER_READ {
+                        std::fs::rename(&prepared, &manifest).unwrap();
+                        counts.done = true;
+                        let _ = send.send(());
+                        break;
+                    }
+                }
+                super::replace_file(&manifest, &half);
+            }
+        });
+        write.complete = complete;
         write
     }
 

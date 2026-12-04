@@ -165,9 +165,9 @@ fn a_codex_delivery_read_that_catches_a_write_half_done_gives_no_fault() {
 
     // The host reads the first part one time when it sees the change of the file, and then
     // waits for the file to stop changing: the write is still at work. Only then does the
-    // delivery start. It reads the first part two times, because it reads a frame again at
-    // once when the first read fails, so the complete file comes at its second open.
-    let write = HalfWritten::in_progress(&path, &text, 2);
+    // delivery start. It reads the first part, and at once again, because the first read
+    // fails; then it waits for the file to stop changing, and reads the complete file.
+    let write = HalfWritten::in_progress(&path, &text);
     hold.release();
     write.wait();
 
