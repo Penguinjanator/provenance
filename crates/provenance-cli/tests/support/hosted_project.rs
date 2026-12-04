@@ -1,0 +1,325 @@
+//! A stand-in of the hosted project service for `provenance pull`.
+//!
+//! It answers `GET /projects/<p>/state` as the contract of the state route
+//! of provenance-web (`apps/review/service/contracts/front/state.json`)
+//! states: `200 {revision, entries}` with the revision as the `ETag`, `304`
+//! for an `If-None-Match` that names the revision, `401` for a key that the
+//! project does not hold, and `404 unknown_target` for a caller with no key
+//! or a project with no state. Each key here is made up.
+
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+
+/// One project: its key and its state, or no state.
+struct Project {
+    key: String,
+    state: Option<BTreeMap<String, Vec<u8>>>,
+}
+
+/// One request that the stand-in answered.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub path: String,
+    pub if_none_match: Option<String>,
+    pub status: u16,
+}
+
+#[derive(Default)]
+struct Shared {
+    projects: BTreeMap<String, Project>,
+    seen: Vec<Seen>,
+}
+
+/// The stand-in, which answers until the test process ends.
+pub struct HostedProject {
+    origin: String,
+    shared: Arc<Mutex<Shared>>,
+}
+
+impl HostedProject {
+    pub fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let serving = Arc::clone(&shared);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                answer(stream, &serving);
+            }
+        });
+        Self { origin, shared }
+    }
+
+    /// Sets the key and the state of project `name`.
+    pub fn project(&self, name: &str, key: &str, state: Option<BTreeMap<String, Vec<u8>>>) {
+        self.shared.lock().unwrap().projects.insert(
+            name.to_owned(),
+            Project {
+                key: key.to_owned(),
+                state,
+            },
+        );
+    }
+
+    /// The project address of `name`.
+    pub fn address(&self, name: &str) -> String {
+        format!("{}/projects/{name}", self.origin)
+    }
+
+    /// Each request so far, in order.
+    pub fn seen(&self) -> Vec<Seen> {
+        self.shared.lock().unwrap().seen.clone()
+    }
+}
+
+/// The revision of a state: the digest that the state wire gives.
+pub fn revision(state: &BTreeMap<String, Vec<u8>>) -> String {
+    let mut digest = Sha256::new();
+    for (key, bytes) in state {
+        digest.update((key.len() as u64).to_le_bytes());
+        digest.update(key.as_bytes());
+        digest.update((bytes.len() as u64).to_le_bytes());
+        digest.update(bytes);
+    }
+    format!("sha256:{}", hex::encode(digest.finalize()))
+}
+
+fn answer(mut stream: TcpStream, shared: &Mutex<Shared>) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let mut words = line.split_whitespace();
+    let (method, path) = (
+        words.next().unwrap_or("").to_owned(),
+        words.next().unwrap_or("").to_owned(),
+    );
+    let mut headers = BTreeMap::new();
+    loop {
+        let mut header = String::new();
+        reader.read_line(&mut header).unwrap();
+        let header = header.trim_end();
+        if header.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
+        }
+    }
+    let mut shared = shared.lock().unwrap();
+    let (status, extra, body) = respond(&shared, &method, &path, &headers);
+    shared.seen.push(Seen {
+        path,
+        if_none_match: headers.get("if-none-match").cloned(),
+        status,
+    });
+    drop(shared);
+    let mut response =
+        format!("HTTP/1.1 {status} X\r\nCache-Control: no-store\r\nConnection: close\r\n");
+    for (name, value) in extra {
+        response.push_str(&format!("{name}: {value}\r\n"));
+    }
+    response.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    stream.write_all(response.as_bytes()).unwrap();
+}
+
+fn failure(status: u16, kind: &str) -> (u16, Vec<(String, String)>, String) {
+    let mut extra = vec![("Content-Type".to_owned(), "application/json".to_owned())];
+    if status == 401 {
+        extra.push((
+            "WWW-Authenticate".to_owned(),
+            "Bearer error=\"invalid_token\"".to_owned(),
+        ));
+    }
+    let body = serde_json::json!({"error": {"kind": kind}, "meta": {}});
+    (status, extra, body.to_string())
+}
+
+fn respond(
+    shared: &Shared,
+    method: &str,
+    path: &str,
+    headers: &BTreeMap<String, String>,
+) -> (u16, Vec<(String, String)>, String) {
+    if method != "GET" {
+        return failure(405, "method_not_allowed");
+    }
+    let name = path
+        .strip_prefix("/projects/")
+        .and_then(|rest| rest.strip_suffix("/state"))
+        .unwrap_or_default();
+    let project = shared.projects.get(name);
+    let Some(key) = headers
+        .get("authorization")
+        .and_then(|value| value.strip_prefix("Bearer "))
+    else {
+        return failure(404, "unknown_target");
+    };
+    let Some(project) = project.filter(|project| project.key == key) else {
+        return failure(401, "unauthenticated");
+    };
+    let Some(state) = &project.state else {
+        return failure(404, "unknown_target");
+    };
+    let revision = revision(state);
+    let etag = format!("\"{revision}\"");
+    if headers.get("if-none-match") == Some(&etag) {
+        return (304, vec![("ETag".to_owned(), etag)], String::new());
+    }
+    let entries: BTreeMap<&str, String> = state
+        .iter()
+        .map(|(key, bytes)| (key.as_str(), base64(bytes)))
+        .collect();
+    let body = serde_json::json!({"revision": revision, "entries": entries});
+    (
+        200,
+        vec![
+            ("ETag".to_owned(), etag),
+            ("Content-Type".to_owned(), "application/json".to_owned()),
+        ],
+        body.to_string(),
+    )
+}
+
+/// Standard base64 with padding.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::new();
+    for chunk in bytes.chunks(3) {
+        let word = chunk.iter().enumerate().fold(0u32, |word, (at, byte)| {
+            word | u32::from(*byte) << (16 - 8 * at)
+        });
+        for at in 0..4 {
+            if at <= chunk.len() {
+                text.push(ALPHABET[(word >> (18 - 6 * at) & 63) as usize] as char);
+            } else {
+                text.push('=');
+            }
+        }
+    }
+    text
+}
+
+/// Each file below `directory`, by its path below it with `/` between its
+/// parts, with its bytes.
+pub fn files_below(directory: &std::path::Path) -> BTreeMap<String, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&next) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let key = path.strip_prefix(directory).unwrap();
+                let key = key
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                files.insert(key, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+/// A made-up project key of the stand-in.
+pub const KEY: &str = "pk_vIeWkEyOfPrOjEcTsT0000000000000000000000000";
+
+/// A repository whose files hold a graph: a Source, a Requirement, a Rule,
+/// and code that implements the Rule.
+pub fn graph_in_files() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().to_string_lossy().into_owned();
+    let run = |args: &[&str]| {
+        let output = provenance(&repo, args, None);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            text(&output.stderr)
+        );
+    };
+    run(&[
+        "init",
+        "--path",
+        &repo,
+        "--scope",
+        "default",
+        "--path-prefix",
+        ".",
+    ]);
+    run(&[
+        "source_finance_policy",
+        "create",
+        "--type",
+        "source",
+        "--repo",
+        &repo,
+        "--name",
+        "Finance Policy v3, section 4.2",
+    ]);
+    run(&[
+        "req_second_approver",
+        "create",
+        "--type",
+        "requirement",
+        "--repo",
+        &repo,
+        "--statement",
+        "Expenses above the delegated authority limit need second-approver sign-off",
+    ]);
+    run(&[
+        "rule_second_approver",
+        "create",
+        "--type",
+        "rule",
+        "--repo",
+        &repo,
+        "--requirement-id",
+        "req_second_approver",
+        "--statement",
+        "An expense above the delegated authority limit needs a second approver",
+        "--severity",
+        "high",
+    ]);
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("src/lib.rs"),
+        "#[rule(\"rule_second_approver\")]\npub fn approve() {}\n",
+    )
+    .unwrap();
+    dir
+}
+
+/// Runs the CLI in `repo` with the made-up key in `PROVENANCE_KEY`, and
+/// `stdin` as its standard input.
+pub fn provenance(repo: &str, args: &[&str], stdin: Option<&str>) -> std::process::Output {
+    let mut command = assert_cmd::Command::cargo_bin("provenance").unwrap();
+    command
+        .current_dir(repo)
+        .env("PROVENANCE_KEY", KEY)
+        .args(args);
+    if let Some(stdin) = stdin {
+        command.write_stdin(stdin);
+    }
+    command.output().unwrap()
+}
+
+pub fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// The state files and the copy marker of the repository at `root`.
+pub fn graph_files(root: &std::path::Path) -> BTreeMap<String, Vec<u8>> {
+    let mut files = files_below(&root.join(".provenance/state"));
+    if let Ok(marker) = std::fs::read(root.join(".provenance/remote.json")) {
+        files.insert("../remote.json".to_owned(), marker);
+    }
+    files
+}

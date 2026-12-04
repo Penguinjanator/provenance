@@ -9,6 +9,7 @@
 #[path = "../support"]
 mod support {
     pub mod help_text;
+    pub mod hosted_project;
     pub mod review_paths;
     pub mod search_repository;
     pub mod state_files;
@@ -75,6 +76,10 @@ mod cli_init_typescript_support;
 mod cli_prime_first_steps;
 #[path = "../cli_prime_guidance.rs"]
 mod cli_prime_guidance;
+#[path = "../cli_remote_copy.rs"]
+mod cli_remote_copy;
+#[path = "../cli_remote_pull.rs"]
+mod cli_remote_pull;
 #[path = "../cli_removed_commands.rs"]
 mod cli_removed_commands;
 #[path = "../cli_removed_fields.rs"]
