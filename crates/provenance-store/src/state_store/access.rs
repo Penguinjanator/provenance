@@ -11,9 +11,11 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 mod guarded_readers;
+mod read_section;
 mod section_view;
 
 pub use guarded_readers::ViewStore;
+pub use read_section::SectionMode;
 pub use section_view::{SectionView, StateEntry};
 
 #[cfg(test)]
@@ -54,6 +56,7 @@ impl StateStore {
             layout,
             access: section.map_or(Access::Lock, |until| Access::Section {
                 view: Some(until.view()),
+                mode: until.mode(),
                 until: Some(until),
             }),
             record_stamp: RecordStamp::ResolveFromRepository,
@@ -71,6 +74,7 @@ impl StateStore {
             access: Access::Section {
                 until: None,
                 view: None,
+                mode: SectionMode::Exclusive,
             },
             record_stamp: RecordStamp::ResolveFromRepository,
         }
@@ -197,6 +201,7 @@ impl StateStore {
     /// refuses as it does for every write.
     pub(crate) fn ensure_holds_live_section(&self) -> anyhow::Result<()> {
         self.ensure_not_view()?;
+        self.ensure_not_shared()?;
         crate::write_error::ensure!(
             Fault,
             matches!(self.access, Access::Section { .. }),
@@ -353,6 +358,10 @@ impl StateStore {
                         .repository()
                         .section()
                         .map(crate::publication::SectionHandle::view),
+                    mode: guard.repository().section().map_or(
+                        SectionMode::Exclusive,
+                        crate::publication::SectionHandle::mode,
+                    ),
                 },
                 record_stamp: RecordStamp::ResolveFromRepository,
             },
@@ -375,14 +384,12 @@ impl StateStore {
         let _ = layout;
         match (&self.access, &self.storage) {
             #[cfg(feature = "host")]
-            (Access::Lock, Storage::Layout) => {
-                crate::publication::with_repository_publication_checked(
-                    &layout,
-                    || Ok(()),
-                    || operation(self),
-                )
-            }
-            (Access::Lock, Storage::Shared { .. }) => self.with_repository_publication(operation),
+            (Access::Lock, Storage::Layout) => crate::publication::with_repository_read_checked(
+                &layout,
+                || Ok(()),
+                || operation(self),
+            ),
+            (Access::Lock, Storage::Shared { .. }) => self.with_repository_read(operation),
             (Access::Staged { stage, .. }, _) => stage.run(|| operation(self)),
             (
                 Access::Section { .. }
@@ -415,6 +422,7 @@ impl StateStore {
                         operation(&self.section_store(Access::Section {
                             until: None,
                             view: None,
+                            mode: SectionMode::Exclusive,
                         }))
                     },
                 ),
@@ -423,6 +431,7 @@ impl StateStore {
                         operation(&self.section_store(Access::Section {
                             until: None,
                             view: Some(Arc::default()),
+                            mode: SectionMode::Exclusive,
                         }))
                     })
                 }
@@ -449,7 +458,8 @@ impl StateStore {
             "a read-only store of {} cannot write",
             self.layout.root()
         );
-        self.ensure_not_view()
+        self.ensure_not_view()?;
+        self.ensure_not_shared()
     }
 
     fn ensure_not_view(&self) -> anyhow::Result<()> {
@@ -460,12 +470,5 @@ impl StateStore {
             self.layout.root()
         );
         Ok(())
-    }
-
-    pub(super) fn with_repository_read<R>(
-        &self,
-        operation: impl FnOnce(&Self) -> anyhow::Result<R>,
-    ) -> anyhow::Result<R> {
-        self.with_repository_publication(operation)
     }
 }

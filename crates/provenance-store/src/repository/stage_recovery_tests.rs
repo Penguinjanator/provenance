@@ -10,7 +10,7 @@ use crate::cache::tests::fixtures::{open, seeded_layout, sid};
 use crate::cache::{catch_up_state, open_cache};
 use crate::layout::ProvenanceLayout;
 use crate::state_store::StateStore;
-use crate::stopped_child::{copy_state, names, run_as_child, state_tree, CRASH_PHASES};
+use crate::stopped_child::{copy_state, names, run_as_child, state_tree, Entry, CRASH_PHASES};
 use crate::test_probes;
 use camino::{Utf8Path, Utf8PathBuf};
 use provenance_core::{ScopeId, Stamp};
@@ -151,6 +151,32 @@ fn assert_reopened(fixture: &Fixture, committed: bool, phase: &str) {
     assert_eq!(serial(&repository), expected_serial, "{phase}: serial");
 }
 
+/// A handle of the repository of `fixture` that is open before a stop, as a
+/// review host holds one, when `entry` is a read.
+fn held(fixture: &Fixture, entry: Entry) -> Option<Repository> {
+    (entry == Entry::Read).then(|| open(&ProvenanceLayout::new(fixture.root.clone())))
+}
+
+/// Asserts that a view of `held`, the first entry after the stop, gives the
+/// recovered state, and then that the state reopens as `committed` says.
+fn assert_read_and_reopened(
+    fixture: &Fixture,
+    held: Option<Repository>,
+    committed: bool,
+    phase: &str,
+) {
+    if let Some(held) = held {
+        let rules = held.view().unwrap().list_rules(&scope()).unwrap();
+        assert_eq!(
+            rules.iter().any(|rule| rule.id.as_str() == STAGED_RULE),
+            committed,
+            "{phase}: the read gives the recovered state"
+        );
+        assert!(!held.layout().publication_marker_path().exists(), "{phase}");
+    }
+    assert_reopened(fixture, committed, phase);
+}
+
 /// The entries of the transaction directory of the cache under `root`, in
 /// name order.
 pub(super) fn transactions(root: &Utf8Path) -> Vec<Utf8PathBuf> {
@@ -193,9 +219,11 @@ fn recovery_child() {
 #[verifies("rule_live_projection_shows_only_published_state", examples)]
 #[verifies("rule_stopped_write_leaves_no_transaction_data", examples)]
 #[verifies("rule_stopped_write_completes_after_its_marker", examples)]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn process_crashes_reopen_as_complete_old_or_new_state() {
-    for (phase, committed) in CRASH_PHASES {
+    for ((phase, committed), entry) in Entry::each(CRASH_PHASES) {
         let fixture = fixture();
+        let held = held(&fixture, entry);
         stop_in_child(&fixture, phase);
         assert!(
             ProvenanceLayout::new(fixture.root.clone())
@@ -203,7 +231,7 @@ fn process_crashes_reopen_as_complete_old_or_new_state() {
                 .is_dir(),
             "{phase}: the live state directory exists at the stop"
         );
-        assert_reopened(&fixture, committed, phase);
+        assert_read_and_reopened(&fixture, held, committed, phase);
     }
 }
 
@@ -212,9 +240,11 @@ fn process_crashes_reopen_as_complete_old_or_new_state() {
 /// that completes the write.
 #[test]
 #[verifies("rule_stopped_write_completes_after_its_marker", examples)]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn a_stop_in_the_recovery_reopens_as_the_complete_new_state() {
-    for phase in ["state_file_installed", "state_installed"] {
+    for (phase, entry) in Entry::each(["state_file_installed", "state_installed"]) {
         let fixture = fixture();
+        let held = held(&fixture, entry);
         stop_in_child(&fixture, "state_file_installed");
         crate::stopped_child::stop_in_child(RECOVERY_CHILD, &fixture.root, phase);
         assert!(
@@ -223,31 +253,35 @@ fn a_stop_in_the_recovery_reopens_as_the_complete_new_state() {
                 .is_dir(),
             "{phase}: the live state directory exists at the stop"
         );
-        assert_reopened(&fixture, true, phase);
+        assert_read_and_reopened(&fixture, held, true, phase);
     }
 }
 
 #[test]
 #[verifies("rule_stopped_write_leaves_no_transaction_data", examples)]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn a_stop_before_the_prepared_marker_leaves_a_transaction_that_the_next_section_removes() {
-    let fixture = fixture();
-    stop_in_child(&fixture, "state_prepared");
+    for entry in Entry::BOTH {
+        let fixture = fixture();
+        let held = held(&fixture, entry);
+        stop_in_child(&fixture, "state_prepared");
 
-    let left = transactions(&fixture.root);
-    assert_eq!(left.len(), 1, "the stopped write left its transaction");
-    let changed: BTreeMap<_, _> = fixture
-        .new
-        .iter()
-        .filter(|(path, bytes)| fixture.old.get(*path) != Some(*bytes))
-        .map(|(path, bytes)| (path.clone(), bytes.clone()))
-        .collect();
-    assert!(
-        crate::stopped_child::tree(&left[0].join("staged")) == changed,
-        "the transaction holds only the changed files"
-    );
-    let layout = ProvenanceLayout::new(fixture.root.clone());
-    assert!(!layout.publication_marker_path().exists());
-    assert_reopened(&fixture, false, "state_prepared");
+        let left = transactions(&fixture.root);
+        assert_eq!(left.len(), 1, "the stopped write left its transaction");
+        let changed: BTreeMap<_, _> = fixture
+            .new
+            .iter()
+            .filter(|(path, bytes)| fixture.old.get(*path) != Some(*bytes))
+            .map(|(path, bytes)| (path.clone(), bytes.clone()))
+            .collect();
+        assert!(
+            crate::stopped_child::tree(&left[0].join("staged")) == changed,
+            "the transaction holds only the changed files"
+        );
+        let layout = ProvenanceLayout::new(fixture.root.clone());
+        assert!(!layout.publication_marker_path().exists());
+        assert_read_and_reopened(&fixture, held, false, "state_prepared");
+    }
 }
 
 /// The child stops before the Prepared marker. With no write permission on
@@ -300,6 +334,7 @@ fn a_failed_removal_of_a_stopped_transaction_names_the_step_and_the_path() {
 #[cfg(unix)]
 #[test]
 #[verifies("rule_recovery_stays_in_cache", examples)]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn the_removal_of_a_stopped_transaction_keeps_a_link_and_its_target() {
     let fixture = fixture();
     let layout = ProvenanceLayout::new(fixture.root.clone());
@@ -311,7 +346,9 @@ fn the_removal_of_a_stopped_transaction_keeps_a_link_and_its_target() {
     std::os::unix::fs::symlink(&outside, &link).unwrap();
     stop_in_child(&fixture, "state_prepared");
 
-    crate::publication::with_repository_publication(&layout, |_| Ok(())).unwrap();
+    for entry in Entry::BOTH {
+        entry.run(&layout, || Ok(())).unwrap();
+    }
 
     assert_eq!(transactions(&fixture.root), vec![link.clone()]);
     assert!(std::fs::symlink_metadata(&link)
@@ -351,6 +388,7 @@ fn an_error_before_the_marker_is_refused_and_an_error_after_it_keeps_new_state()
 #[test]
 #[verifies("rule_stopped_write_leaves_no_transaction_data", examples)]
 #[verifies("rule_failed_removal_of_stopped_write_names_its_path", examples)]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn a_section_entry_ends_a_published_import_whose_transaction_is_removed_in_part() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = fixture();
@@ -382,6 +420,8 @@ fn a_section_entry_ends_a_published_import_whose_transaction_is_removed_in_part(
     );
     assert!(layout.publication_marker_path().exists());
 
+    let read = Entry::Read.run(&layout, || Ok(state_tree(&fixture.root)));
+    assert!(read.unwrap() == fixture.new, "the read gives the new state");
     assert_reopened(&fixture, true, "state_published");
 }
 
@@ -420,23 +460,36 @@ fn a_published_import_answers_success_when_the_removal_of_its_transaction_fails(
 #[cfg(target_os = "linux")]
 #[test]
 #[verifies("rule_stopped_write_leaves_no_transaction_data", examples)]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn a_stop_in_the_write_of_the_import_marker_leaves_no_file_after_the_next_section_entry() {
-    let fixture = fixture();
-    let layout = ProvenanceLayout::new(fixture.root.clone());
-    let marker_temporaries = || {
-        crate::stopped_child::files_named(&layout.cache_dir(), ".import-publication.json.", ".tmp")
-    };
-    assert_eq!(marker_temporaries(), Vec::<String>::new());
+    for entry in Entry::BOTH {
+        let fixture = fixture();
+        let layout = ProvenanceLayout::new(fixture.root.clone());
+        let marker_temporaries = || {
+            crate::stopped_child::files_named(
+                &layout.cache_dir(),
+                ".import-publication.json.",
+                ".tmp",
+            )
+        };
+        assert_eq!(marker_temporaries(), Vec::<String>::new());
 
-    crate::stopped_child::stop_in_child_at_file_size(CHILD, &fixture.root, "state_prepared", 0);
+        crate::stopped_child::stop_in_child_at_file_size(CHILD, &fixture.root, "state_prepared", 0);
 
-    assert_eq!(
-        marker_temporaries().len(),
-        1,
-        "the stop left the temporary file of the marker"
-    );
-    assert!(!layout.publication_marker_path().exists());
-    crate::publication::with_repository_publication(&layout, |_| Ok(())).unwrap();
-    assert_eq!(marker_temporaries(), Vec::<String>::new());
-    assert_reopened(&fixture, false, "the write of the Prepared marker");
+        assert_eq!(
+            marker_temporaries().len(),
+            1,
+            "the stop left the temporary file of the marker"
+        );
+        assert!(!layout.publication_marker_path().exists());
+        let read = entry
+            .run(&layout, || Ok(state_tree(&fixture.root)))
+            .unwrap();
+        assert!(
+            read == fixture.old,
+            "{entry:?}: the read gives the old state"
+        );
+        assert_eq!(marker_temporaries(), Vec::<String>::new());
+        assert_reopened(&fixture, false, "the write of the Prepared marker");
+    }
 }

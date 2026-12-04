@@ -95,6 +95,12 @@ async fn a_history_read_answers_when_the_read_cache_cannot_be_written() {
     let (temp, _store) = fixture();
     let root = Utf8Path::from_path(temp.path()).unwrap();
     let made = made_cache(root).await;
+    // A change of the canonical files that the cache does not hold, as a
+    // pull makes: the catch-up read has a pass to run, and cannot write it.
+    let manifest = root.join(".provenance/state/manifest.json");
+    let mut bytes = std::fs::read(&manifest).unwrap();
+    bytes.push(b' ');
+    std::fs::write(&manifest, bytes).unwrap();
     let Some(_restore) = read_only::cache(root) else {
         return;
     };

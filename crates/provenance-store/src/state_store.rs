@@ -49,7 +49,7 @@ pub use updates::*;
 
 pub use access::GuardedStore;
 pub(crate) use access::ViewStore;
-pub(crate) use access::{SectionView, StateEntry};
+pub(crate) use access::{SectionMode, SectionView, StateEntry};
 #[cfg(feature = "host")]
 pub use archive_history::GitHistory;
 pub use archive_history::{ArchiveCommitGap, ArchiveCommitGapReason};
@@ -191,9 +191,11 @@ enum Access {
     /// reads and writes refuse after that section ends. A store of an opened
     /// repository reads and writes through the `view` of the section; a
     /// layout-level store has none and reads the files.
+    /// A store in a shared section reads only.
     Section {
         until: Option<crate::publication::SectionHandle>,
         view: Option<std::sync::Arc<access::SectionView>>,
+        mode: access::SectionMode,
     },
     /// A store over a stage: it reads the overlay of the stage, and each
     /// write lands there. Each read and write takes the lock that the stage

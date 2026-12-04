@@ -43,11 +43,13 @@ pub(crate) use in_place::{install as install_in_place, StateFileInUse};
 #[cfg(all(test, unix))]
 pub(crate) use recovery::validated_transaction_dir;
 pub use recovery::{write_publication_marker, PublicationPhase};
-pub use section::LocalSectionLock;
 #[cfg(test)]
 pub(crate) use section::LockedPublicationFile;
+pub use section::{LocalSectionLock, LockMode};
 #[cfg(all(test, unix))]
 pub(crate) use transactions::contained_missing_transaction;
+#[cfg(test)]
+pub(crate) use transactions::recovery_needed;
 pub(crate) use transactions::{
     contained_transaction, end_marked_write, read_marker, removal_failure, remove_leftovers,
     remove_unpublished, write_marker, RemovalStep, TransactionKind,

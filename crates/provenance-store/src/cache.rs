@@ -31,6 +31,8 @@ pub use impact::*;
 pub(crate) use materialize::catch_up_with_guard;
 #[cfg(feature = "host")]
 pub(crate) use materialize::catch_up_work;
+#[cfg(feature = "host")]
+pub(crate) use materialize::projection_is_current;
 pub(crate) use materialize::stored_validation_version;
 #[cfg(feature = "host")]
 pub(crate) use materialize::unit_stored_digest;

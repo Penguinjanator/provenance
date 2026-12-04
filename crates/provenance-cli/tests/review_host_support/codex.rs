@@ -71,19 +71,22 @@ impl Codex {
 
     /// Puts a `codex` program first on the PATH of a command. After [`Hold::arm`], the next
     /// `codex queue` call queues its message and then waits for [`Hold::release`], so the
-    /// review host reads no next frame while the test changes files.
+    /// review host reads no next frame while the test changes files. Each `codex queue` call
+    /// adds a line to a file when it starts, so the test can tell when a call came.
     pub fn hold_queue(&self, command: &mut Command) -> Hold {
         let directory = self.home.path().join("holding-bin");
         let hold = Hold {
             armed: directory.join("armed"),
             held: directory.join("held"),
             release: directory.join("release"),
+            calls: directory.join("calls"),
         };
         self.wrap(
             command,
             "holding-bin",
             &format!(
-                "if [ \"$1\" = queue ] && [ -e '{armed}' ]; then\n\
+                "if [ \"$1\" = queue ]; then echo >> '{calls}'; fi\n\
+                 if [ \"$1\" = queue ] && [ -e '{armed}' ]; then\n\
                  rm '{armed}'\n\
                  '{{REAL}}' \"$@\"\n\
                  status=$?\n\
@@ -95,6 +98,7 @@ impl Codex {
                 armed = hold.armed.display(),
                 held = hold.held.display(),
                 release = hold.release.display(),
+                calls = hold.calls.display(),
             ),
         );
         hold
@@ -342,6 +346,7 @@ pub struct Hold {
     armed: std::path::PathBuf,
     held: std::path::PathBuf,
     release: std::path::PathBuf,
+    calls: std::path::PathBuf,
 }
 
 impl Hold {
@@ -362,6 +367,22 @@ impl Hold {
     /// Lets the held `codex queue` call continue.
     pub fn release(&self) {
         std::fs::write(&self.release, "").unwrap();
+    }
+
+    /// The number of `codex queue` calls that started.
+    pub fn calls(&self) -> usize {
+        std::fs::read_to_string(&self.calls).map_or(0, |calls| calls.lines().count())
+    }
+
+    /// Waits until more than `calls` `codex queue` calls started, and returns the time at
+    /// which the test saw the next call, at most 5 ms late.
+    pub fn next_call(&self, calls: usize) -> Instant {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while self.calls() <= calls {
+            assert!(Instant::now() < deadline, "no next codex queue call came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Instant::now()
     }
 }
 

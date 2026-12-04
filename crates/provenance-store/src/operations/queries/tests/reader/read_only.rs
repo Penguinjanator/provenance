@@ -34,6 +34,7 @@ pub(super) fn lock_untakeable(store: &TestStore) -> Restore {
 async fn read_only_answer(untakeable: bool) {
     let store = test_stores::seeded_queries();
     let healthy = get_through(&store, ReadPolicy::default()).await.unwrap();
+    super::make_projection_stale(&store);
     let mut restore = if untakeable {
         lock_untakeable(&store)
     } else {

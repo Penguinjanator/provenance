@@ -161,9 +161,14 @@ interleave with a projection write.
 ## Read path
 
 A query read takes the guard for its freshness step only. Under the
-default `catch_up` policy it opens the connection inside the guard, runs
-one catch-up pass, and drops the guard; under `annotate_only` it takes no
-guard and refuses a database that is absent, behind on migrations or
+default `catch_up` policy it first takes the guard in shared mode, so that
+other reads do not wait for it. In its read transaction, it compares the
+stored unit digests with the canonical files. When they agree, the read
+answers at the stored serial under the shared guard. When the database file
+is missing, the schema or the validation version moved, or a unit changed,
+it drops the shared guard, takes the guard in exclusive mode, opens the
+connection inside it, runs one catch-up pass, and drops the guard. Under
+`annotate_only` it takes no guard and refuses a database that is absent, behind on migrations or
 validation version, or half-migrated (a revision beside no family digests).
 It then answers
 from a snapshot pinned inside one `SQLite` read transaction, whose first
@@ -210,11 +215,19 @@ renames the old manifest away before it renames the new one into place, so an
 unlocked reader sees one complete version or, for the width of those two
 renames, no file at all. The reader waits out a missing file and retries, so
 it never turns that window into a refusal. A lock file that cannot be opened
-for writing does not prevent this schema check.
+for writing does not prevent this schema check. Each entry to the
+publication section first takes the turnstile lock file beside the
+publication lock file, so that a waiting write stops new reads. When the
+turnstile file does not exist and this process cannot make it in the lock
+directory, the entry takes only the publication lock; then a write can
+wait behind reads that come one after another.
 
-Under `catch_up`, the stamp says `catch_up_failed` and `freshness_error`
-names the failed step. This word remains the policy outcome for a failed
-catch-up step. Under `annotate_only`, the policy word is unchanged. The
+Under `catch_up`, a projection that agrees with the canonical files has
+nothing to catch up: the read answers under the shared guard, and the stamp
+says `catch_up` with no `freshness_error`. When the projection does not
+agree, the catch-up pass cannot write: the stamp says `catch_up_failed` and
+`freshness_error` names the failed step. This word remains the policy
+outcome for a failed catch-up step. Under `annotate_only`, the policy word is unchanged. The
 answer is at the serial the file holds. Both `PermissionDenied` and
 `ReadOnlyFilesystem` are permission failures. The immutable open is shared
 by all three policies. Under `refuse_stale`, a permission failure on the

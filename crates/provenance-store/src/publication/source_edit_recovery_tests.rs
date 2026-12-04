@@ -1,4 +1,4 @@
-use crate::stopped_child::{files_named, names, run_as_child, stop_in_child};
+use crate::stopped_child::{files_named, names, run_as_child, stop_in_child, Entry};
 use crate::{
     layout::ProvenanceLayout,
     operations::files::RepositoryFiles,
@@ -99,6 +99,7 @@ fn recovery_child() {
 /// state.
 #[test]
 #[verifies("rule_stopped_write_completes_after_its_marker", examples)]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn each_stop_of_a_source_edit_and_of_its_recovery_keeps_the_state_and_completes() {
     let recovery_stops = [
         "repository_file_after_displace",
@@ -112,7 +113,7 @@ fn each_stop_of_a_source_edit_and_of_its_recovery_keeps_the_state_and_completes(
             .iter()
             .map(|phase| (*phase, Some("source_edit_prepared"))),
     );
-    for (phase, first) in stops {
+    for ((phase, first), entry) in stops.flat_map(|stop| Entry::BOTH.map(|entry| (stop, entry))) {
         let temp = fixture();
         let root_path = canonical_root(&temp);
         let root = root_path.as_path();
@@ -125,11 +126,11 @@ fn each_stop_of_a_source_edit_and_of_its_recovery_keeps_the_state_and_completes(
         }
         assert!(layout.state_dir().is_dir(), "{phase} {first:?}");
 
-        with_repository_publication(&layout, |_| Ok(())).unwrap();
+        let read = entry.run(&layout, || Ok(published(root))).unwrap();
         assert_eq!(
-            published(root),
+            read,
             (AFTER.to_vec(), AFTER.to_vec()),
-            "{phase} {first:?}"
+            "{phase} {first:?} {entry:?}"
         );
         assert!(
             !layout.source_edit_marker_path().exists(),
@@ -139,30 +140,23 @@ fn each_stop_of_a_source_edit_and_of_its_recovery_keeps_the_state_and_completes(
 }
 
 #[test]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn each_source_edit_phase_recovers_matching_file_and_state() {
-    for phase in [
+    for (phase, entry) in Entry::each([
         "source_edit_prepared",
         "state_file_installed",
         "source_edit_state_installed",
         "source_edit_file_installed",
-    ] {
+    ]) {
         let temp = fixture();
         let root_path = canonical_root(&temp);
         let root = root_path.as_path();
         stop_in_child(CHILD, root, phase);
 
         let layout = ProvenanceLayout::new(root);
-        with_repository_publication(&layout, |_| Ok(())).unwrap();
-        assert_eq!(
-            std::fs::read(root.join("source.txt")).unwrap(),
-            AFTER,
-            "{phase}"
-        );
-        assert_eq!(
-            std::fs::read(layout.state_dir().join("value")).unwrap(),
-            AFTER,
-            "{phase}"
-        );
+        let read = entry.run(&layout, || Ok(published(root))).unwrap();
+        assert_eq!(read, (AFTER.to_vec(), AFTER.to_vec()), "{phase} {entry:?}");
+        assert_eq!(published(root), (AFTER.to_vec(), AFTER.to_vec()), "{phase}");
         assert!(!layout.source_edit_marker_path().exists(), "{phase}");
         assert_eq!(prepared_files(root), Vec::<String>::new(), "{phase}");
     }
@@ -177,8 +171,9 @@ pub(super) fn prepared_files(root: &Utf8Path) -> Vec<String> {
 /// file, and a stop after the prepared file and before the marker.
 #[test]
 #[verifies("rule_stopped_write_leaves_no_transaction_data", examples)]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn a_stopped_source_edit_leaves_no_transaction_after_the_next_section_entry() {
-    for phase in ["state_prepared", "source_edit_temp_prepared"] {
+    for (phase, entry) in Entry::each(["state_prepared", "source_edit_temp_prepared"]) {
         let temp = fixture();
         let root_path = canonical_root(&temp);
         let root = root_path.as_path();
@@ -196,7 +191,12 @@ fn a_stopped_source_edit_leaves_no_transaction_after_the_next_section_entry() {
             "{phase}: the stopped write left its prepared file"
         );
 
-        with_repository_publication(&layout, |_| Ok(())).unwrap();
+        let read = entry.run(&layout, || Ok(published(root))).unwrap();
+        assert_eq!(
+            read,
+            (BEFORE.to_vec(), BEFORE.to_vec()),
+            "{phase} {entry:?}"
+        );
 
         assert_eq!(
             names(&layout.source_edit_transactions_dir()),
@@ -204,13 +204,8 @@ fn a_stopped_source_edit_leaves_no_transaction_after_the_next_section_entry() {
             "{phase}: the cache keeps no transaction data"
         );
         assert_eq!(
-            std::fs::read(root.join("source.txt")).unwrap(),
-            BEFORE,
-            "{phase}"
-        );
-        assert_eq!(
-            std::fs::read(layout.state_dir().join("value")).unwrap(),
-            BEFORE,
+            published(root),
+            (BEFORE.to_vec(), BEFORE.to_vec()),
             "{phase}"
         );
         assert_eq!(prepared_files(root), Vec::<String>::new(), "{phase}");
@@ -221,29 +216,25 @@ fn a_stopped_source_edit_leaves_no_transaction_after_the_next_section_entry() {
 /// refuses for the changed file.
 #[test]
 #[verifies("rule_changed_source_refusal_keeps_a_whole_state", examples)]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn recovery_refuses_third_file_bytes_without_overwriting_them() {
-    let temp = fixture();
-    let root_path = canonical_root(&temp);
-    let root = root_path.as_path();
-    stop_in_child(CHILD, root, "source_edit_prepared");
-    std::fs::write(root.join("source.txt"), b"external\n").unwrap();
-    let layout = ProvenanceLayout::new(root);
+    for entry in Entry::BOTH {
+        let temp = fixture();
+        let root_path = canonical_root(&temp);
+        let root = root_path.as_path();
+        stop_in_child(CHILD, root, "source_edit_prepared");
+        std::fs::write(root.join("source.txt"), b"external\n").unwrap();
+        let layout = ProvenanceLayout::new(root);
 
-    let error = with_repository_publication(&layout, |_| Ok(())).unwrap_err();
+        let error = entry.run(&layout, || Ok(())).unwrap_err();
 
-    assert!(matches!(
-        error.downcast_ref::<SourceEditRecoveryFailure>(),
-        Some(SourceEditRecoveryFailure::ExternalChange { .. })
-    ));
-    assert_eq!(
-        std::fs::read(root.join("source.txt")).unwrap(),
-        b"external\n"
-    );
-    assert_eq!(
-        std::fs::read(layout.state_dir().join("value")).unwrap(),
-        AFTER
-    );
-    assert!(layout.source_edit_marker_path().exists());
+        assert!(matches!(
+            error.downcast_ref::<SourceEditRecoveryFailure>(),
+            Some(SourceEditRecoveryFailure::ExternalChange { .. })
+        ));
+        assert_eq!(published(root), (b"external\n".to_vec(), AFTER.to_vec()));
+        assert!(layout.source_edit_marker_path().exists());
+    }
 }
 
 #[test]
@@ -272,25 +263,26 @@ fn file_install_refusal_keeps_the_state_and_the_external_bytes() {
 }
 
 #[test]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn final_marker_clears_when_cleanup_lost_its_result() {
-    let temp = fixture();
-    let root_path = canonical_root(&temp);
-    let root = root_path.as_path();
-    stop_in_child(CHILD, root, "source_edit_file_installed");
-    let layout = ProvenanceLayout::new(root);
-    let marker: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(layout.source_edit_marker_path()).unwrap()).unwrap();
-    let transaction = Utf8Path::new(marker["transaction_dir"].as_str().unwrap());
-    std::fs::remove_dir_all(transaction).unwrap();
+    for entry in Entry::BOTH {
+        let temp = fixture();
+        let root_path = canonical_root(&temp);
+        let root = root_path.as_path();
+        stop_in_child(CHILD, root, "source_edit_file_installed");
+        let layout = ProvenanceLayout::new(root);
+        let marker: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(layout.source_edit_marker_path()).unwrap())
+                .unwrap();
+        let transaction = Utf8Path::new(marker["transaction_dir"].as_str().unwrap());
+        std::fs::remove_dir_all(transaction).unwrap();
 
-    with_repository_publication(&layout, |_| Ok(())).unwrap();
+        let read = entry.run(&layout, || Ok(published(root))).unwrap();
 
-    assert_eq!(std::fs::read(root.join("source.txt")).unwrap(), AFTER);
-    assert_eq!(
-        std::fs::read(layout.state_dir().join("value")).unwrap(),
-        AFTER
-    );
-    assert!(!layout.source_edit_marker_path().exists());
+        assert_eq!(read, (AFTER.to_vec(), AFTER.to_vec()), "{entry:?}");
+        assert_eq!(published(root), (AFTER.to_vec(), AFTER.to_vec()));
+        assert!(!layout.source_edit_marker_path().exists());
+    }
 }
 
 /// The file install fails after its backup check and puts the target back,
@@ -320,26 +312,27 @@ fn a_file_install_that_puts_the_target_back_ends_the_write_with_no_change() {
 #[cfg(unix)]
 #[test]
 #[verifies("rule_recovery_stays_in_cache", examples)]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn a_file_and_a_link_in_the_source_edit_transactions_stay_and_the_section_opens() {
-    let temp = fixture();
-    let root_path = canonical_root(&temp);
-    let root = root_path.as_path();
-    let layout = ProvenanceLayout::new(root);
-    let outside = root.join("outside");
-    std::fs::create_dir(&outside).unwrap();
-    std::fs::write(outside.join("sentinel"), "keep").unwrap();
-    let transactions = layout.source_edit_transactions_dir();
-    std::fs::create_dir_all(&transactions).unwrap();
-    std::fs::write(transactions.join("file"), "keep").unwrap();
-    std::os::unix::fs::symlink(&outside, transactions.join("link")).unwrap();
+    for entry in Entry::BOTH {
+        let temp = fixture();
+        let root_path = canonical_root(&temp);
+        let root = root_path.as_path();
+        let layout = ProvenanceLayout::new(root);
+        let outside = root.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("sentinel"), "keep").unwrap();
+        let transactions = layout.source_edit_transactions_dir();
+        std::fs::create_dir_all(&transactions).unwrap();
+        std::fs::write(transactions.join("file"), "keep").unwrap();
+        std::os::unix::fs::symlink(&outside, transactions.join("link")).unwrap();
 
-    with_repository_publication(&layout, |_| Ok(())).unwrap();
+        entry.run(&layout, || Ok(())).unwrap();
 
-    assert_eq!(names(&transactions), ["file", "link"]);
-    assert_eq!(
-        std::fs::read_to_string(outside.join("sentinel")).unwrap(),
-        "keep"
-    );
+        assert_eq!(names(&transactions), ["file", "link"], "{entry:?}");
+        let sentinel = std::fs::read_to_string(outside.join("sentinel")).unwrap();
+        assert_eq!(sentinel, "keep", "{entry:?}");
+    }
 }
 
 /// The probe after the `FileInstalled` marker takes the write permission from
@@ -384,6 +377,7 @@ fn a_published_source_edit_answers_success_when_the_removal_of_its_transaction_f
 #[test]
 #[verifies("rule_stopped_write_leaves_no_transaction_data", examples)]
 #[verifies("rule_failed_removal_of_stopped_write_names_its_path", examples)]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn a_section_entry_ends_a_published_source_edit_whose_transaction_is_removed_in_part() {
     use std::os::unix::fs::PermissionsExt;
     let temp = fixture();
@@ -417,8 +411,9 @@ fn a_section_entry_ends_a_published_source_edit_whose_transaction_is_removed_in_
     assert!(layout.source_edit_marker_path().exists());
     assert_eq!(published(root), (AFTER.to_vec(), AFTER.to_vec()));
 
-    with_repository_publication(&layout, |_| Ok(())).unwrap();
+    let read = Entry::Read.run(&layout, || Ok(published(root))).unwrap();
 
+    assert_eq!(read, (AFTER.to_vec(), AFTER.to_vec()));
     assert_eq!(names(&transactions), Vec::<String>::new());
     assert!(!layout.source_edit_marker_path().exists());
     assert_eq!(published(root), (AFTER.to_vec(), AFTER.to_vec()));
@@ -430,35 +425,43 @@ fn a_section_entry_ends_a_published_source_edit_whose_transaction_is_removed_in_
 #[cfg(target_os = "linux")]
 #[test]
 #[verifies("rule_stopped_write_leaves_no_transaction_data", examples)]
+#[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn a_stop_in_the_write_of_the_source_edit_marker_leaves_no_file_after_the_next_section_entry() {
-    let temp = fixture();
-    let root_path = canonical_root(&temp);
-    let root = root_path.as_path();
-    let layout = ProvenanceLayout::new(root);
-    crate::stopped_child::stop_in_child_at_file_size(CHILD, root, "source_edit_temp_prepared", 0);
-    let marker_temporaries = || {
-        files_named(
-            &layout.cache_dir(),
-            ".source-edit-publication.json.",
-            ".tmp",
-        )
-    };
-    assert_eq!(
-        marker_temporaries().len(),
-        1,
-        "the stop left the temporary file of the marker"
-    );
-    assert!(!layout.source_edit_marker_path().exists());
+    for entry in Entry::BOTH {
+        let temp = fixture();
+        let root_path = canonical_root(&temp);
+        let root = root_path.as_path();
+        let layout = ProvenanceLayout::new(root);
+        crate::stopped_child::stop_in_child_at_file_size(
+            CHILD,
+            root,
+            "source_edit_temp_prepared",
+            0,
+        );
+        let marker_temporaries = || {
+            files_named(
+                &layout.cache_dir(),
+                ".source-edit-publication.json.",
+                ".tmp",
+            )
+        };
+        assert_eq!(
+            marker_temporaries().len(),
+            1,
+            "the stop left the temporary file of the marker"
+        );
+        assert!(!layout.source_edit_marker_path().exists());
 
-    with_repository_publication(&layout, |_| Ok(())).unwrap();
+        let read = entry.run(&layout, || Ok(published(root))).unwrap();
 
-    assert_eq!(marker_temporaries(), Vec::<String>::new());
-    assert_eq!(
-        names(&layout.source_edit_transactions_dir()),
-        Vec::<String>::new()
-    );
-    assert_eq!(prepared_files(root), Vec::<String>::new());
-    assert_eq!(published(root), (BEFORE.to_vec(), BEFORE.to_vec()));
+        assert_eq!(read, (BEFORE.to_vec(), BEFORE.to_vec()), "{entry:?}");
+        assert_eq!(marker_temporaries(), Vec::<String>::new());
+        assert_eq!(
+            names(&layout.source_edit_transactions_dir()),
+            Vec::<String>::new()
+        );
+        assert_eq!(prepared_files(root), Vec::<String>::new());
+    }
 }
 
 /// A source edit whose stage changes no state key installs its file, and

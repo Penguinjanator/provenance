@@ -89,6 +89,54 @@ pub fn catch_up_work<'a>(
     })
 }
 
+/// The report of a pass that would change nothing, read in the read
+/// transaction `tx` under `guard`, or `None` when a pass has work: the
+/// checks of [`step`] before its first write. It writes nothing, so a
+/// shared guard is enough.
+#[cfg(feature = "host")]
+pub async fn projection_is_current(
+    guard: &publication::PublicationGuard,
+    tx: &mut Lent,
+) -> anyhow::Result<Option<CatchUpReport>> {
+    crate::test_probes::at("prepare_current_schema_under_guard")?;
+    let Some((serial, digest)) = stored_revision(tx).await? else {
+        return Ok(None);
+    };
+    let (stored_units, _) = load_stored_digests(tx).await?;
+    let mut reader = validation::UnitReader::new(guard);
+    let (manifest, global_digests) = reader.global(stored_units.get("global"))?;
+    if stored_units.get("global") != Some(&global_digests) {
+        return Ok(None);
+    }
+    let scope_ids: Vec<ScopeId> = manifest
+        .scopes
+        .iter()
+        .map(|scope| scope.id.clone())
+        .collect();
+    let live = units::units_for(&scope_ids);
+    let live_names: BTreeSet<String> = live.iter().map(Unit::name).collect();
+    if stored_units.keys().any(|name| !live_names.contains(name)) {
+        return Ok(None);
+    }
+    for unit in &live {
+        if matches!(unit, Unit::Scope(_))
+            && reader.hash(unit, stored_units.get(&unit.name()))?.is_some()
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(CatchUpReport {
+        serial,
+        digest,
+        rebuilt: false,
+        revision_committed: false,
+        units_hashed: reader.units_hashed(),
+        families_rederived: 0,
+        rows_written: 0,
+        cache_recreated: false,
+    }))
+}
+
 /// What the rows of a pass found.
 enum Step {
     Rebuild,
@@ -123,27 +171,11 @@ async fn step(
     bound_values: usize,
 ) -> anyhow::Result<Step> {
     crate::test_probes::at("prepare_current_schema_under_guard")?;
-    if current_schema::compatibility(tx).await? == Compatibility::RebuildRequired {
-        return Ok(Step::Rebuild);
-    }
-    let stored = tx
-        .fetch(
-            "SELECT serial, digest FROM projection_revision ORDER BY serial DESC LIMIT 1",
-            Vec::new(),
-        )
-        .await?
-        .first()
-        .map(|row| anyhow::Ok((row.integer(0)?, row.text(1)?.to_owned())))
-        .transpose()?;
-
     // A database with no revision, or one whose schema just moved, is
     // rebuilt under the same guard.
-    let Some((stored_serial, stored_digest)) = stored else {
+    let Some((stored_serial, stored_digest)) = stored_revision(tx).await? else {
         return Ok(Step::Rebuild);
     };
-    if validation::version_changed(tx).await? {
-        return Ok(Step::Rebuild);
-    }
 
     let (stored_units, mut content) = load_stored_digests(tx).await?;
     let mut reader = validation::UnitReader::new(guard);
@@ -217,6 +249,28 @@ async fn step(
     stamp::insert_revision(tx, report.serial, &report.digest).await?;
     report.revision_committed = true;
     Ok(Step::Changed(report))
+}
+
+/// The serial and digest of the stored revision, or `None` when the
+/// projection needs a rebuild: a schema that needs one, no revision, or a
+/// validation version that moved.
+async fn stored_revision(tx: &mut Lent) -> anyhow::Result<Option<(i64, String)>> {
+    if current_schema::compatibility(tx).await? == Compatibility::RebuildRequired {
+        return Ok(None);
+    }
+    let stored = tx
+        .fetch(
+            "SELECT serial, digest FROM projection_revision ORDER BY serial DESC LIMIT 1",
+            Vec::new(),
+        )
+        .await?
+        .first()
+        .map(|row| anyhow::Ok((row.integer(0)?, row.text(1)?.to_owned())))
+        .transpose()?;
+    match stored {
+        Some(_) if validation::version_changed(tx).await? => Ok(None),
+        stored => Ok(stored),
+    }
 }
 
 async fn load_stored_digests(

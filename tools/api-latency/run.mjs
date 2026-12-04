@@ -7,6 +7,10 @@
 // Each way in gets its own clone, so the writes of one way do not change the
 // input of another. report.mjs ranks the results.
 //
+// With --clients 1,4,16, the run also times parallel HTTP reads of one
+// Rule and one Requirement on one host: requests per second and p50, for
+// each client count.
+//
 // With --windows, the run also writes the process id and the time window of
 // each timed call. The profile workflow (tools/profile) uses this file to give
 // each CPU sample to its row.
@@ -17,7 +21,7 @@ import { COMMAND_ARGUMENTS, NOT_CALLED, cliWriteArguments, commandVariants, fill
 import { Planner, Unresolved, describe } from './requests.mjs';
 import { findKey } from './body.mjs';
 import { CliWay, HttpWay, McpWay, now, run } from './ways.mjs';
-import { keepWindow, outputFiles, readOptions, routesWrites } from './options.mjs';
+import { clientCounts, keepWindow, outputFiles, readOptions, routesWrites } from './options.mjs';
 
 const options = readOptions(process.argv.slice(2));
 const bin = resolve(options.bin);
@@ -25,11 +29,14 @@ const work = resolve(options.work);
 const reads = Number(options.reads);
 const writes = Number(options.writes);
 const filter = options.filter;
+const clients = clientCounts(options);
+const clientSeconds = Number(options['client-seconds']);
 
 /** Routes that take a body but change nothing. */
 const READ_ONLY_POSTS = ['/statement-checks', '/authoring-plans'];
 
 const calls = [];
+const parallel = [];
 const unmeasured = [];
 const windows = [];
 
@@ -299,6 +306,51 @@ async function toolRows(way, planner, ctx, readRequests) {
   }
 }
 
+/** The reads that the parallel rows send. */
+const PARALLEL_READS = ['GET /rules/{id}', 'GET /requirements/{id}'];
+
+/** `count` clients send `request` to one host, each again when its answer comes, for `clientSeconds`. */
+async function parallelReads(http, request, count) {
+  const latencies = [];
+  const failures = [];
+  const end = now() + clientSeconds * 1000;
+  const client = async () => {
+    while (now() < end) {
+      const result = await http.call(request);
+      (result.ok ? latencies : failures).push(result.ok ? result.ms : describe(result.error));
+    }
+  };
+  await Promise.all(Array.from({ length: count }, client));
+  return { latencies, failures };
+}
+
+/** The parallel read rows, on a clone of `planRepo` with one HTTP host. */
+async function parallelRows(planRepo, readRequests) {
+  const repo = join(work, 'parallel');
+  await rm(repo, { recursive: true, force: true });
+  await cp(planRepo, repo, { recursive: true });
+  const http = new HttpWay({ bin, repo });
+  await http.start();
+  for (const label of PARALLEL_READS) {
+    const request = readRequests.get(label);
+    if (!request) {
+      skip('HTTP', `${label}, parallel`, 'no record to read');
+      continue;
+    }
+    await http.call(request);
+    for (const count of clients) {
+      const { latencies, failures } = await parallelReads(http, request, count);
+      if (failures.length) {
+        skip('HTTP', `${label}, ${count} clients`, `${failures.length} reads failed: ${failures[0]}`);
+        continue;
+      }
+      parallel.push({ call: label, clients: count, seconds: clientSeconds, latencies });
+      log(`  HTTP ${label}, ${count} clients: ${(latencies.length / clientSeconds).toFixed(1)} requests per second`);
+    }
+  }
+  await http.stop();
+}
+
 let planner;
 
 async function main() {
@@ -324,7 +376,7 @@ async function main() {
   planner = new Planner({ operations, context: ctx });
   const readRequests = new Map();
   // The read verbs of the porcelain and the MCP tools use these two reads, so they resolve with any filter.
-  const needed = label => label === 'GET /requirements/{id}' || /^GET \/[a-z-]+\/\{id\}\/discussions\/\{discussion_id\}$/.test(label);
+  const needed = label => PARALLEL_READS.includes(label) || /^GET \/[a-z-]+\/\{id\}\/discussions\/\{discussion_id\}$/.test(label);
   for (const op of operations.filter(item => item.method === 'get' && (selected(item.label) || needed(item.label)))) {
     try {
       readRequests.set(op.label, await planner.read(request => http.call(request), op));
@@ -337,6 +389,9 @@ async function main() {
   await http.stop();
   for (const item of planner.added) {
     log(`  added for ${item.call}: ${item.path}`);
+  }
+  if (clients.length) {
+    await parallelRows(planRepo, readRequests);
   }
   for (const name of options.ways.split(',')) {
     const repo = join(work, name.toLowerCase());
@@ -375,7 +430,7 @@ async function main() {
     writes,
     added: planner.added,
   };
-  for (const [path, text] of outputFiles(options, { meta, calls, unmeasured, windows })) {
+  for (const [path, text] of outputFiles(options, { meta, calls, unmeasured, windows, parallel })) {
     await writeFile(path, text);
   }
   log(`${calls.length} timed rows, ${unmeasured.length} not measured`);

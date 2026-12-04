@@ -162,6 +162,20 @@ pub fn remove_unpublished(transaction: &Utf8Path) -> anyhow::Result<()> {
 
 /// The resolved path of each leftover of `kind`, in name order.
 fn leftovers(layout: &ProvenanceLayout, kind: TransactionKind) -> anyhow::Result<Vec<Utf8PathBuf>> {
+    let mut found = listed_leftovers(layout, kind)?
+        .iter()
+        .map(|path| contained_transaction(layout, kind, path))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    found.sort();
+    Ok(found)
+}
+
+/// Each real directory with a UTF-8 name in the transaction directory of
+/// `kind`, as listed.
+fn listed_leftovers(
+    layout: &ProvenanceLayout,
+    kind: TransactionKind,
+) -> anyhow::Result<Vec<Utf8PathBuf>> {
     let directory = kind.directory(layout);
     let listed = |error| removal_failure(RemovalStep::List, &directory, error);
     let mut found = Vec::new();
@@ -170,12 +184,10 @@ fn leftovers(layout: &ProvenanceLayout, kind: TransactionKind) -> anyhow::Result
         if !entry.file_type().map_err(listed)?.is_dir() {
             continue;
         }
-        let Ok(path) = Utf8PathBuf::from_path_buf(entry.path()) else {
-            continue;
-        };
-        found.push(contained_transaction(layout, kind, &path)?);
+        if let Ok(path) = Utf8PathBuf::from_path_buf(entry.path()) {
+            found.push(path);
+        }
     }
-    found.sort();
     Ok(found)
 }
 
@@ -188,24 +200,61 @@ fn remove_cache_temporaries(
     layout: &ProvenanceLayout,
     kind: TransactionKind,
 ) -> anyhow::Result<()> {
-    let marker_prefix = marker_temporary_prefix(&kind.marker(layout));
+    for path in cache_temporaries(layout, &[kind])? {
+        std::fs::remove_file(&path)
+            .map_err(|error| removal_failure(RemovalStep::Temporary, &path, error))?;
+    }
+    Ok(())
+}
+
+/// Each regular file directly in the cache that has the name of a temporary
+/// file of the marker of one of `kinds` or of a write of one state key.
+fn cache_temporaries(
+    layout: &ProvenanceLayout,
+    kinds: &[TransactionKind],
+) -> anyhow::Result<Vec<Utf8PathBuf>> {
+    let prefixes: Vec<String> = kinds
+        .iter()
+        .map(|kind| marker_temporary_prefix(&kind.marker(layout)))
+        .collect();
     let cache = layout.cache_dir();
     let listed = |error| removal_failure(RemovalStep::List, &cache, error);
+    let mut found = Vec::new();
     for entry in std::fs::read_dir(&cache).map_err(listed)? {
         let entry = entry.map_err(listed)?;
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if !(is_temporary_name(&name, &marker_prefix) || is_state_temporary_name(&name))
-            || !entry.file_type().map_err(listed)?.is_file()
-        {
-            continue;
+        let temporary = is_state_temporary_name(&name)
+            || prefixes
+                .iter()
+                .any(|prefix| is_temporary_name(&name, prefix));
+        if temporary && entry.file_type().map_err(listed)?.is_file() {
+            found.push(cache.join(name));
         }
-        let path = cache.join(name);
-        std::fs::remove_file(&path)
-            .map_err(|error| removal_failure(RemovalStep::Temporary, &path, error))?;
     }
-    Ok(())
+    Ok(found)
+}
+
+/// Whether a section entry has work to do: a marker, a leftover of a write
+/// that stopped before its marker, or a temporary file of a marker or of a
+/// write of one state key. It reads the lists that [`remove_leftovers`]
+/// reads and changes nothing. A file, a link or a name that is not UTF-8 in
+/// a transaction directory is not work: the entry keeps it.
+pub fn recovery_needed(layout: &ProvenanceLayout) -> anyhow::Result<bool> {
+    const KINDS: [TransactionKind; 2] = [TransactionKind::Import, TransactionKind::SourceEdit];
+    for kind in KINDS {
+        let marker = kind.marker(layout);
+        match std::fs::symlink_metadata(&marker) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(removal_failure(RemovalStep::Read, &marker, error)),
+        }
+        if !listed_leftovers(layout, kind)?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(!cache_temporaries(layout, &KINDS)?.is_empty())
 }
 
 /// Ends a write of `kind` whose state is final: removes the transaction that

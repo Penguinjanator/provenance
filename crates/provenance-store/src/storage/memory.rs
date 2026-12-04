@@ -121,13 +121,25 @@ impl StateStorage for MemoryStateStorage {
 /// The section of a repository whose state is in memory: a lock in the
 /// process. A clone shares the lock.
 ///
+/// Shared holders read at the same time; an exclusive holder has no other
+/// holder. A waiting exclusive acquire stops new shared holders, so a steady
+/// stream of reads cannot hold off a write.
+///
 /// The lock that `default` makes waits until a held section is free. The
 /// lock that [`MemorySectionLock::refusing`] makes never waits: an acquire
 /// of a held section refuses at once, so no thread blocks.
 #[derive(Clone, Debug, Default)]
 pub struct MemorySectionLock {
-    held: Arc<(Mutex<bool>, Condvar)>,
+    held: Arc<(Mutex<Holders>, Condvar)>,
     refuses: bool,
+}
+
+/// The holders of a memory section and the exclusive acquires that wait.
+#[derive(Debug, Default)]
+struct Holders {
+    exclusive: bool,
+    shared: usize,
+    waiting: usize,
 }
 
 impl MemorySectionLock {
@@ -139,35 +151,80 @@ impl MemorySectionLock {
             ..Self::default()
         }
     }
-}
 
-impl SectionLock for MemorySectionLock {
-    fn acquire(&self) -> anyhow::Result<Box<dyn Send>> {
+    /// Waits until `busy` is false, or refuses at once for a refusing lock,
+    /// then records the new holder with `take`.
+    fn enter(
+        &self,
+        exclusive: bool,
+        busy: impl Fn(&Holders) -> bool,
+        take: impl FnOnce(&mut Holders),
+    ) -> anyhow::Result<Box<dyn Send>> {
         let (held, released) = &*self.held;
-        let held = held.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.refuses && *held {
-            drop(held);
+        let entry = held.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.refuses && busy(&entry) {
+            drop(entry);
             return Err(crate::refusal::fault!(
                 "the section is held, and this section lock refuses instead of waiting"
             ));
         }
-        let mut held = released
-            .wait_while(held, |held| *held)
+        let mut holders = released
+            .wait_while(waiting(entry, exclusive), |holders| busy(holders))
             .unwrap_or_else(PoisonError::into_inner);
-        *held = true;
-        drop(held);
-        Ok(Box::new(MemorySection(Arc::clone(&self.held))))
+        holders.waiting -= usize::from(exclusive);
+        take(&mut holders);
+        drop(holders);
+        Ok(Box::new(MemorySection {
+            held: Arc::clone(&self.held),
+            exclusive,
+        }))
     }
 }
 
+impl SectionLock for MemorySectionLock {
+    fn acquire(&self) -> anyhow::Result<Box<dyn Send>> {
+        self.enter(
+            true,
+            |holders| holders.exclusive || holders.shared > 0,
+            |holders| holders.exclusive = true,
+        )
+    }
+
+    fn acquire_shared(&self) -> anyhow::Result<Box<dyn Send>> {
+        self.enter(
+            false,
+            |holders| holders.exclusive || holders.waiting > 0,
+            |holders| holders.shared += 1,
+        )
+    }
+}
+
+/// `holders` with one more waiting exclusive acquire when `exclusive`.
+fn waiting(
+    mut holders: std::sync::MutexGuard<'_, Holders>,
+    exclusive: bool,
+) -> std::sync::MutexGuard<'_, Holders> {
+    holders.waiting += usize::from(exclusive);
+    holders
+}
+
 /// A held memory section. Released on drop.
-struct MemorySection(Arc<(Mutex<bool>, Condvar)>);
+struct MemorySection {
+    held: Arc<(Mutex<Holders>, Condvar)>,
+    exclusive: bool,
+}
 
 impl Drop for MemorySection {
     fn drop(&mut self) {
-        let (held, released) = &*self.0;
-        *held.lock().unwrap_or_else(PoisonError::into_inner) = false;
-        released.notify_one();
+        let (held, released) = &*self.held;
+        let mut holders = held.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.exclusive {
+            holders.exclusive = false;
+        } else {
+            holders.shared -= 1;
+        }
+        drop(holders);
+        released.notify_all();
     }
 }
 
