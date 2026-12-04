@@ -165,6 +165,19 @@ pub fn with_publication_guard<R>(
 /// the guard drops.
 #[cfg(feature = "host")]
 pub async fn publication_guard(repository: &Repository) -> anyhow::Result<PublicationGuard> {
+    guard_in(repository, SectionMode::Exclusive).await
+}
+
+/// Acquires the publication lock for an async holder that only reads, as
+/// [`publication_guard`] does. Other readers hold the lock at the same time,
+/// and the stores of the guard's repository refuse each write.
+#[cfg(feature = "host")]
+pub async fn shared_publication_guard(repository: &Repository) -> anyhow::Result<PublicationGuard> {
+    guard_in(repository, SectionMode::Shared).await
+}
+
+#[cfg(feature = "host")]
+async fn guard_in(repository: &Repository, mode: SectionMode) -> anyhow::Result<PublicationGuard> {
     let key = super::publication_lock_identity(repository.layout())?;
     // A stage body that waits on this guard would wait on its own publication. The stage is
     // recorded on the calling thread, and the wait below runs on a blocking-pool thread, so
@@ -179,8 +192,11 @@ pub async fn publication_guard(repository: &Repository) -> anyhow::Result<Public
     }
     let repository = repository.clone();
     tokio::task::spawn_blocking(move || {
-        let lock = repository.section_lock().acquire()?;
-        let section = SectionHandle::opened(SectionMode::Exclusive);
+        let lock = match mode {
+            SectionMode::Exclusive => repository.section_lock().acquire()?,
+            SectionMode::Shared => repository.section_lock().acquire_shared()?,
+        };
+        let section = SectionHandle::opened(mode);
         // The section closes before the lock is released.
         let held: Box<dyn Send> = Box::new((SectionClose(section.clone()), lock));
         Ok(PublicationGuard {

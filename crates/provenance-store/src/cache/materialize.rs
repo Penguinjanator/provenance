@@ -18,6 +18,8 @@ pub use catch_up::catch_up_state;
 pub use catch_up::catch_up_with_guard;
 #[cfg(feature = "host")]
 pub use catch_up::catch_up_work;
+#[cfg(feature = "host")]
+pub use catch_up::projection_is_current;
 pub use catch_up::CatchUpReport;
 pub use in_publish::catch_up_in_publish;
 pub use record_rows::SEARCH_TEXT;

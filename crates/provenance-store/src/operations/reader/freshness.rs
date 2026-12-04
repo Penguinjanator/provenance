@@ -25,9 +25,9 @@ use crate::current_schema::{self, Compatibility};
 use crate::layout::ProvenanceLayout;
 use crate::operations::read_policy::FreshnessPolicy;
 use crate::operations::stamp;
-#[cfg(feature = "host")]
-use crate::publication::publication_guard;
 use crate::publication::PublicationGuard;
+#[cfg(feature = "host")]
+use crate::publication::{publication_guard, shared_publication_guard};
 use crate::read_database::{ReadDatabase, ReadWork, SqlColumns, Transaction, Unopened};
 use crate::repository::Repository;
 use provenance_core::protocol::{Stamp, StampPolicy, Stamped};
@@ -76,6 +76,10 @@ pub(super) enum Check {
     /// Nothing: the catch-up failed.
     #[cfg(feature = "host")]
     None,
+    /// A check under this shared guard, in the transaction of the read, that
+    /// the projection agrees with the canonical files, else [`NotCurrent`].
+    #[cfg(feature = "host")]
+    Current(PublicationGuard),
     /// The schema, under `annotate_only`.
     Schema,
     /// The schema and the canonical digests, under `refuse_stale`, hashed
@@ -93,6 +97,8 @@ struct Reading<'r, R, F> {
     scan_limit: usize,
     run: Option<F>,
     answer: Option<(anyhow::Result<R>, Stamp)>,
+    /// The shared guard of a check that ended the read, until its close.
+    held: Option<PublicationGuard>,
 }
 
 impl<R, F> Reading<'_, R, F>
@@ -105,11 +111,12 @@ where
     fn work(&mut self, check: Check, policy: StampPolicy) -> ReadWork<'_> {
         Box::new(move |transaction| {
             Box::pin(async move {
+                let snapshot =
+                    open_snapshot(transaction, check, self.repository, &mut self.held).await?;
                 let run = self
                     .run
                     .take()
                     .ok_or_else(|| crate::refusal::fault!("a read runs its operation once"))?;
-                let snapshot = open_snapshot(transaction, check, self.repository).await?;
                 let context =
                     ReadContext::new(snapshot, self.repository.clone(), self.scan_limit, policy);
                 let result = run(&context).await;
@@ -137,19 +144,28 @@ impl Freshness {
             scan_limit,
             run: Some(run),
             answer: None,
+            held: None,
         };
         let failure = match self.check {
             #[cfg(feature = "host")]
-            Check::CatchUp(guard) => match catch_up(guard, database, &mut reading).await {
-                Ok(outcome) => {
-                    outcome.map_err(|failure| {
-                        unopened(repository.layout(), self.policy, None, failure)
-                    })?;
-                    None
+            check @ Check::Current(_) => {
+                let read = Self { check, ..self }.read(database, &mut reading).await;
+                drop(reading.held.take());
+                match read {
+                    Ok(failure) => failure,
+                    // The check ended the read before its operation ran.
+                    Err(error) if reading.run.is_some() => {
+                        let freshness = if error.is::<NotCurrent>() {
+                            exclusive_catch_up(repository).await
+                        } else {
+                            stored(error)
+                        };
+                        freshness.settle(database, &mut reading).await?
+                    }
+                    Err(error) => return Err(error),
                 }
-                Err(error) => stored(error).read(database, &mut reading).await?,
-            },
-            check => Self { check, ..self }.read(database, &mut reading).await?,
+            }
+            _ => self.settle(database, &mut reading).await?,
         };
         let (result, stamp) = reading.answer.ok_or_else(|| {
             crate::refusal::fault!("the read database ended a read without its work")
@@ -159,6 +175,34 @@ impl Freshness {
             stamp,
             failure,
         })
+    }
+
+    /// Runs the pass of a `CatchUp` check, then the work of `reading`, and
+    /// gives back the error of a failed catch-up.
+    async fn settle<R, F>(
+        self,
+        database: &dyn ReadDatabase,
+        reading: &mut Reading<'_, R, F>,
+    ) -> anyhow::Result<Option<anyhow::Error>>
+    where
+        R: Send,
+        F: for<'c> FnOnce(&'c ReadContext) -> ReadFuture<'c, R> + Send,
+    {
+        #[cfg(feature = "host")]
+        let policy = self.policy;
+        match self.check {
+            #[cfg(feature = "host")]
+            Check::CatchUp(guard) => match catch_up(guard, database, reading).await {
+                Ok(outcome) => {
+                    outcome.map_err(|failure| {
+                        unopened(reading.repository.layout(), policy, None, failure)
+                    })?;
+                    Ok(None)
+                }
+                Err(error) => stored(error).read(database, reading).await,
+            },
+            check => Self { check, ..self }.read(database, reading).await,
+        }
     }
 
     /// Runs the work of `reading` on the snapshot that the check opens, and
@@ -187,15 +231,30 @@ impl Freshness {
 }
 
 /// Runs the check of the freshness step, then pins the snapshot.
+#[cfg_attr(
+    not(feature = "host"),
+    allow(unused_variables, clippy::needless_pass_by_ref_mut)
+)]
 async fn open_snapshot(
     mut transaction: Transaction,
     check: Check,
     repository: &Repository,
+    held: &mut Option<PublicationGuard>,
 ) -> anyhow::Result<ReadSnapshot> {
     let layout = repository.layout();
     match check {
         #[cfg(feature = "host")]
         Check::CatchUp(_) | Check::None => {}
+        #[cfg(feature = "host")]
+        Check::Current(guard) => {
+            let current = crate::cache::projection_is_current(&guard, &mut transaction).await;
+            if !matches!(current, Ok(Some(_))) {
+                *held = Some(guard);
+            }
+            if current?.is_none() {
+                return Err(NotCurrent.into());
+            }
+        }
         Check::Schema => {
             ensure_current_schema(&mut transaction, layout).await?;
         }
@@ -248,20 +307,10 @@ pub(super) async fn run(
 ) -> anyhow::Result<Freshness> {
     match policy {
         FreshnessPolicy::CatchUp => {
-            // A read whose pass finds the catch-up claim held, as by a pass
-            // of `catch_up_in_publish`, answers as a read whose catch-up
-            // failed.
             #[cfg(feature = "host")]
-            let freshness = match publication_guard(repository)
-                .await
-                .and_then(|guard| guard.for_pass().map_err(anyhow::Error::from))
-            {
-                Ok(guard) => Freshness {
-                    check: Check::CatchUp(guard),
-                    policy: StampPolicy::CatchUp,
-                    failure: None,
-                },
-                Err(error) => stored(error),
+            let freshness = match shared_check(repository).await {
+                Some(freshness) => freshness,
+                None => exclusive_catch_up(repository).await,
             };
             // No catch-up runs without `host`, so the read is an
             // `annotate_only` read and its stamp says so.
@@ -273,6 +322,48 @@ pub(super) async fn run(
         FreshnessPolicy::RefuseStale => super::refuse_stale::run(repository).await,
     }
 }
+
+/// A catch-up read checks under a shared guard that the projection agrees
+/// with the canonical files, and then takes no exclusive lock. `None` with
+/// no database file: the first pass makes it under the exclusive guard.
+#[rule("rule_current_projection_answers_under_the_shared_lock")]
+#[cfg(feature = "host")]
+async fn shared_check(repository: &Repository) -> Option<Freshness> {
+    if !repository.layout().cache_db_path().is_file() {
+        return None;
+    }
+    Some(match shared_publication_guard(repository).await {
+        Ok(guard) => Freshness {
+            check: Check::Current(guard),
+            policy: StampPolicy::CatchUp,
+            failure: None,
+        },
+        Err(error) => stored(error),
+    })
+}
+
+/// A pass under the exclusive guard. A read whose pass finds the claim held,
+/// as by `catch_up_in_publish`, answers as a read whose catch-up failed.
+#[cfg(feature = "host")]
+async fn exclusive_catch_up(repository: &Repository) -> Freshness {
+    match publication_guard(repository)
+        .await
+        .and_then(|guard| guard.for_pass().map_err(anyhow::Error::from))
+    {
+        Ok(guard) => Freshness {
+            check: Check::CatchUp(guard),
+            policy: StampPolicy::CatchUp,
+            failure: None,
+        },
+        Err(error) => stored(error),
+    }
+}
+
+/// The projection does not agree with the canonical files.
+#[cfg(feature = "host")]
+#[derive(Debug, thiserror::Error)]
+#[error("the projection does not agree with the canonical files")]
+struct NotCurrent;
 
 /// A read at the stored serial with no freshness step but the schema check.
 const fn annotate_only() -> Freshness {

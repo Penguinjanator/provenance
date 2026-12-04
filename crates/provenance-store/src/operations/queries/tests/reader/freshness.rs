@@ -110,6 +110,7 @@ async fn a_read_only_checkout_answers_at_its_serial() {
 
     let store = test_stores::seeded_queries();
     let healthy = get_through(&store, ReadPolicy::default()).await.unwrap();
+    super::make_projection_stale(&store);
 
     let cache = store.layout().cache_dir();
     let _restore = Writable(cache.clone());

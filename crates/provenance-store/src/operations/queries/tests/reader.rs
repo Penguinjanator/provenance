@@ -11,6 +11,7 @@ mod outputs;
 mod read_only;
 mod refuse_stale;
 mod rows_bound;
+mod shared_catch_up;
 
 use super::comparison::requests;
 use super::comparison::test_stores::{self, TestStore};
@@ -58,6 +59,24 @@ async fn stored(store: &TestStore) -> (i64, String) {
         .unwrap();
     pool.close().await.unwrap();
     (serial, instance_id)
+}
+
+/// Changes the statement of each Requirement in the files, past the
+/// writers, as a pull does: the projection no longer agrees with the files,
+/// so the next catch-up read has a pass to run.
+#[cfg(unix)]
+pub(super) fn make_projection_stale(store: &test_stores::TestStore) {
+    let requirements = store
+        .layout()
+        .scopes_dir()
+        .join(store.scope.as_str())
+        .join("requirements");
+    for entry in std::fs::read_dir(&requirements).unwrap() {
+        let path = camino::Utf8PathBuf::from_path_buf(entry.unwrap().path()).unwrap();
+        crate::cache::tests::fixtures::rewrite_records(&path, |record| {
+            record["statement"] = "The statement changed in the files.".into();
+        });
+    }
 }
 
 pub(super) fn get_query(id: &str) -> GetQuery {

@@ -31,7 +31,7 @@ use crate::storage::local::{
 pub use crate::storage::local::{write_publication_marker, PublicationPhase};
 pub(crate) use guard::SectionHandle;
 #[cfg(feature = "host")]
-pub use guard::publication_guard;
+pub use guard::{publication_guard, shared_publication_guard};
 pub use guard::{with_publication_guard, PublicationGuard};
 pub use holders::PublicationHeld;
 pub(crate) use holders::{enter, held_here, refuse_if_held, HolderKind};
