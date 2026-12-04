@@ -19,8 +19,22 @@ export function readOptions(args) {
       'route-writes': { type: 'string', default: WAYS },
       filter: { type: 'string', default: '' },
       windows: { type: 'string' },
+      // The client counts of the parallel read rows, for example `1,4,16`. Empty: no parallel rows.
+      clients: { type: 'string', default: '' },
+      'client-seconds': { type: 'string', default: '5' },
     },
   }).values;
+}
+
+/** The client counts of `--clients`: positive whole numbers, in the given order. */
+export function clientCounts(options) {
+  const counts = options.clients.split(',').map(item => item.trim()).filter(Boolean).map(Number);
+  for (const count of counts) {
+    if (!Number.isInteger(count) || count < 1) {
+      throw new Error(`--clients takes positive whole numbers, separated by commas: ${options.clients}`);
+    }
+  }
+  return counts;
 }
 
 /** True when the way named `way` calls the catalog write operations. */
@@ -39,9 +53,13 @@ export function keepWindow(list, way, call, result, { cold = false } = {}) {
   }
 }
 
-/** The files of a run as [path, text] pairs. Without --windows, only the results file. */
-export function outputFiles(options, { meta, calls, unmeasured, windows }) {
-  const files = [[options.out, `${JSON.stringify({ meta, calls, unmeasured }, null, 2)}\n`]];
+/**
+ * The files of a run as [path, text] pairs. Without --windows, only the results file. The
+ * results have the parallel rows only when the run timed them.
+ */
+export function outputFiles(options, { meta, calls, unmeasured, windows, parallel = [] }) {
+  const results = parallel.length ? { meta, calls, unmeasured, parallel } : { meta, calls, unmeasured };
+  const files = [[options.out, `${JSON.stringify(results, null, 2)}\n`]];
   if (options.windows) {
     files.push([options.windows, `${JSON.stringify({ meta, windows })}\n`]);
   }

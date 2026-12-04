@@ -48,6 +48,17 @@ A call that the run cannot make is not timed. The report lists it with the
 reason, for example a route for which the state has no record, or a write
 that the store refuses.
 
+## Parallel reads
+
+With `--clients 1,4,16` (the `clients` input of the workflow), the run also
+starts one more `provenance review` host and times parallel reads of
+`GET /rules/{id}` and `GET /requirements/{id}` on it. For each client count,
+that number of clients send the same read for `--client-seconds` (5 by
+default); each client sends its next request when its answer comes. The
+report gives the requests per second and the p50 and p95 of the answers for
+each count. With no `--clients`, the run times no parallel reads, and the
+results file has no `parallel` list.
+
 ## Files
 
 - `run.mjs` runs the calls and writes `results.json`. With `--windows <file>`,

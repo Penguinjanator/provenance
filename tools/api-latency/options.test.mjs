@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { keepWindow, outputFiles, readOptions, routesWrites } from './options.mjs';
+import { clientCounts, keepWindow, outputFiles, readOptions, routesWrites } from './options.mjs';
 
 test('by default each way calls the catalog writes and no windows file is named', () => {
   const options = readOptions(['--bin', 'provenance', '--work', 'work']);
@@ -43,4 +43,22 @@ test('without --windows the run writes only the results file, in the same form a
   assert.deepEqual(both.map(([path]) => path), ['r.json', 'w.json']);
   assert.equal(both[0][1], files[0][1]);
   assert.deepEqual(JSON.parse(both[1][1]), { meta, windows });
+});
+
+test('--clients gives the client counts of the parallel rows, and none by default', () => {
+  assert.deepEqual(clientCounts(readOptions([])), []);
+  assert.deepEqual(clientCounts(readOptions(['--clients', '1,4,16'])), [1, 4, 16]);
+  assert.equal(readOptions([])['client-seconds'], '5');
+  for (const bad of ['0', '2.5', 'four', '1,-4']) {
+    assert.throws(() => clientCounts(readOptions(['--clients', bad])), /positive whole numbers/);
+  }
+});
+
+test('the results have the parallel rows only when the run timed them', () => {
+  const meta = { commit: 'abc' };
+  const parallel = [{ call: 'GET /rules/{id}', clients: 4, seconds: 5, latencies: [3, 4] }];
+  const [[, text]] = outputFiles(readOptions([]), { meta, calls: [], unmeasured: [], windows: [], parallel });
+  assert.deepEqual(JSON.parse(text).parallel, parallel);
+  const [[, without]] = outputFiles(readOptions([]), { meta, calls: [], unmeasured: [], windows: [], parallel: [] });
+  assert.equal('parallel' in JSON.parse(without), false);
 });

@@ -75,15 +75,43 @@ export function table(rows, limit = rows.length) {
   return lines.join('\n');
 }
 
-/** The complete report: the ranked rows and the calls that were not measured. */
+/**
+ * One parallel read row: `clients` clients send `call` again and again for `seconds`. `latencies`
+ * holds the time of each answer.
+ */
+export function summarizeParallel({ call, clients, seconds, latencies }) {
+  return {
+    call,
+    clients,
+    requests: latencies.length,
+    per_second: seconds > 0 ? latencies.length / seconds : null,
+    p50: median(latencies),
+    p95: percentile(latencies, 95),
+  };
+}
+
+/** A Markdown table of parallel read rows, in the order of the run. */
+export function parallelTable(rows) {
+  const lines = [
+    '| Call | Clients | Requests | Requests per second | p50 (ms) | p95 (ms) |',
+    '| --- | ---: | ---: | ---: | ---: | ---: |',
+  ];
+  for (const row of rows) {
+    lines.push(`| ${cell(row.call)} | ${row.clients} | ${row.requests} | ${ms(row.per_second)} | ${ms(row.p50)} | ${ms(row.p95)} |`);
+  }
+  return lines.join('\n');
+}
+
+/** The complete report: the ranked rows, the parallel read rows and the calls that were not measured. */
 export function buildReport(results) {
   const rows = rank(results.calls.map(summarize));
   const unmeasured = [...results.unmeasured].sort((a, b) => a.way.localeCompare(b.way) || a.call.localeCompare(b.call));
-  return { meta: results.meta, limit_ms: LIMIT_MS, rows, unmeasured };
+  const parallel = (results.parallel ?? []).map(summarizeParallel);
+  return { meta: results.meta, limit_ms: LIMIT_MS, rows, parallel, unmeasured };
 }
 
 export function renderMarkdown(report) {
-  const { meta, rows, unmeasured } = report;
+  const { meta, rows, unmeasured, parallel = [] } = report;
   const over = rows.filter(row => row.over).length;
   const ways = [...new Set(rows.map(row => row.way))].map(way => `${way} ${rows.filter(row => row.way === way).length}`).join(', ');
   const lines = [
@@ -100,9 +128,18 @@ export function renderMarkdown(report) {
     '',
     table(rows),
     '',
-    '## Calls that were not measured',
-    '',
   ];
+  if (parallel.length) {
+    lines.push(
+      '## Parallel reads',
+      '',
+      'Each client sends the same read again and again to one HTTP host, and sends the next request when the answer comes.',
+      '',
+      parallelTable(parallel),
+      '',
+    );
+  }
+  lines.push('## Calls that were not measured', '');
   if (unmeasured.length) {
     lines.push('| Way in | Call | Reason |', '| --- | --- | --- |');
     for (const item of unmeasured) {

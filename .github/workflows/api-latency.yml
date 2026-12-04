@@ -18,6 +18,10 @@ on:
         description: Warm repeats of each write after the cold call
         type: number
         default: 10
+      clients:
+        description: Client counts of the parallel HTTP reads, for example 1,4,16; empty for none
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -64,12 +68,13 @@ jobs:
         env:
           READS: ${{ inputs.reads || 20 }}
           WRITES: ${{ inputs.writes || 10 }}
+          CLIENTS: ${{ inputs.clients }}
         run: |
           set -euo pipefail
           mkdir -p api-latency
           RUNNER_DESCRIPTION="$ImageOS $ImageVersion" node tools/api-latency/run.mjs \
             --bin target/release/provenance --source . --work "$RUNNER_TEMP/api-latency" \
-            --out api-latency/results.json --reads "$READS" --writes "$WRITES"
+            --out api-latency/results.json --reads "$READS" --writes "$WRITES" --clients "$CLIENTS"
       - name: Write the report
         run: |
           set -euo pipefail

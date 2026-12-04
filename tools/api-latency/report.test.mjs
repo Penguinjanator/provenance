@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { buildReport, median, percentile, rank, renderMarkdown, summarize, table } from './report.mjs';
+import { buildReport, median, parallelTable, percentile, rank, renderMarkdown, summarize, summarizeParallel, table } from './report.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -107,4 +107,21 @@ test('the command writes the Markdown and JSON reports', async () => {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('a parallel row gives the requests per second and the p50 of its answers', () => {
+  const row = summarizeParallel({ call: 'GET /rules/{id}', clients: 4, seconds: 2, latencies: [5, 1, 3, 2] });
+  assert.deepEqual(row, { call: 'GET /rules/{id}', clients: 4, requests: 4, per_second: 2, p50: 2.5, p95: 5 });
+  assert.equal(parallelTable([row]).split('\n')[2], '| GET /rules/{id} | 4 | 4 | 2.0 | 2.5 | 5.0 |');
+});
+
+test('the report shows the parallel reads only when the run timed them', () => {
+  const parallel = [
+    { call: 'GET /rules/{id}', clients: 1, seconds: 1, latencies: [10, 12] },
+    { call: 'GET /rules/{id}', clients: 16, seconds: 1, latencies: [40, 50, 60] },
+  ];
+  const report = buildReport({ meta, calls: [], unmeasured: [], parallel });
+  assert.deepEqual(report.parallel.map(row => [row.clients, row.per_second]), [[1, 2], [16, 3]]);
+  assert.match(renderMarkdown(report), /## Parallel reads\n[\s\S]*\| GET \/rules\/\{id\} \| 16 \| 3 \| 3\.0 \| 50\.0 \| 60\.0 \|/);
+  assert.doesNotMatch(renderMarkdown(buildReport({ meta, calls: [], unmeasured: [] })), /Parallel reads/);
 });
