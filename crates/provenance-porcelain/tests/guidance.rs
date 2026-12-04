@@ -11,7 +11,7 @@ use provenance_porcelain::registry::{
 /// Phrases that do not name a command, each with the start of the one line that holds
 /// it: the trace view of get, the claim of a Topic, the HTTP method of an API route, the
 /// file that import reads, the checks of validate, and the verb of dictionary import.
-const NOT_COMMANDS: [(&str, &str); 6] = [
+const NOT_COMMANDS: [(&str, &str); 7] = [
     ("- get: ", "trace view"),
     ("- release: ", "Topic claim"),
     ("- api: ", "GET /rules"),

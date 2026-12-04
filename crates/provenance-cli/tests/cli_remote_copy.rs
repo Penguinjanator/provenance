@@ -97,7 +97,7 @@ fn reads_and_the_bindings_check_on_a_copy_answer_as_on_the_files() {
         "{on_files:?}"
     );
     assert!(
-        on_files[4].1.contains("rule_second_approver"),
+        on_files[4].1.contains("rule_not_in_graph"),
         "{}",
         on_files[4].1
     );
