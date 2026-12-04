@@ -163,10 +163,11 @@ fn a_codex_delivery_read_that_catches_a_write_half_done_gives_no_fault() {
     let path = manifest::path(repo.path());
     let text = std::fs::read_to_string(&path).unwrap();
 
-    // The host reads the first part when it sees the change of the file, and stops. Only then
-    // does the delivery start. It reads the first part two times, because it reads a frame
-    // again at once when the first read fails, so the complete file comes at its second open.
-    let write = HalfWritten::start_after_quiet(&path, &text, 2);
+    // The host reads the first part one time when it sees the change of the file, and then
+    // waits for the file to stop changing: the write is still at work. Only then does the
+    // delivery start. It reads the first part two times, because it reads a frame again at
+    // once when the first read fails, so the complete file comes at its second open.
+    let write = HalfWritten::in_progress(&path, &text, 2);
     hold.release();
     write.wait();
 

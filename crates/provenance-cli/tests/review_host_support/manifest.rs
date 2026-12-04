@@ -40,12 +40,13 @@ pub struct HalfWritten {
     _watcher: notify::RecommendedWatcher,
 }
 
-/// The opens of the first part that a [`HalfWritten`] saw, and the open at which it writes
-/// the complete file.
+/// The opens of the first part that a [`HalfWritten`] saw, the open at which it writes the
+/// complete file, and whether the complete file is in place.
 #[cfg(target_os = "linux")]
 struct Opens {
     seen: usize,
     complete_at: usize,
+    done: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -64,6 +65,7 @@ impl HalfWritten {
         let counts = std::sync::Arc::new(std::sync::Mutex::new(Opens {
             seen: 0,
             complete_at: opens,
+            done: false,
         }));
         let seen = counts.clone();
         let mut watcher =
@@ -76,6 +78,7 @@ impl HalfWritten {
                     seen.seen += 1;
                     if seen.seen == seen.complete_at {
                         std::fs::rename(&prepared, &manifest).unwrap();
+                        seen.done = true;
                         let _ = send.send(());
                     }
                 }
@@ -92,21 +95,31 @@ impl HalfWritten {
         }
     }
 
-    /// Replaces the manifest with the first half of `text`, and waits until no process opens
-    /// it for a time longer than the wait of a reader for the file to stop changing. Then the
-    /// complete file replaces it at the `opens`-th open that comes after the wait. So the
-    /// counted opens are only those of the readers that start after this call.
-    pub fn start_after_quiet(path: &Path, text: &str, opens: usize) -> Self {
-        const QUIET: Duration = Duration::from_millis(1500);
+    /// Replaces the manifest with the first half of `text`, and replaces it again with the
+    /// same half each 50 ms, as a writer that is still at work. So a reader that waits for the
+    /// file to stop changing waits until the complete file is in place. When the host has
+    /// opened the first part, the complete file replaces it at the `opens`-th open that comes
+    /// after this call, so the counted opens are only those of the readers that start after
+    /// this call.
+    pub fn in_progress(path: &Path, text: &str, opens: usize) -> Self {
         let write = Self::start(path, text, usize::MAX);
-        let mut last = usize::MAX;
-        loop {
-            let seen = write.opens.lock().unwrap().seen;
-            if seen == last {
+        let counts = write.opens.clone();
+        let (manifest, half) = (path.to_path_buf(), text[..text.len() / 2].to_owned());
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(50));
+            let counts = counts.lock().unwrap();
+            if counts.done {
                 break;
             }
-            last = seen;
-            std::thread::sleep(QUIET);
+            super::replace_file(&manifest, &half);
+        });
+        let limit = std::time::Instant::now() + super::waits::LIMIT;
+        while write.opens.lock().unwrap().seen == 0 {
+            assert!(
+                std::time::Instant::now() < limit,
+                "the host did not read the first part"
+            );
+            std::thread::sleep(Duration::from_millis(10));
         }
         let mut counts = write.opens.lock().unwrap();
         counts.complete_at = counts.seen + opens;
@@ -119,5 +132,15 @@ impl HalfWritten {
         self.complete
             .recv_timeout(super::waits::LIMIT)
             .expect("the counted reads of the first part did not come");
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for HalfWritten {
+    fn drop(&mut self) {
+        // The writer at work stops with the write.
+        if let Ok(mut counts) = self.opens.lock() {
+            counts.done = true;
+        }
     }
 }
