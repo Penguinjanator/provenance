@@ -6,6 +6,7 @@ mod invocation;
 mod output;
 mod read_policy;
 mod registry_cli;
+mod remote;
 #[cfg(windows)]
 use provenance_review::owner_file;
 mod review;

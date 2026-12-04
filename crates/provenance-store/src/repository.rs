@@ -19,7 +19,7 @@ use crate::settings::Settings;
 use crate::stale::revision_scans::KeptScans;
 use crate::state_store::StateStore;
 #[cfg(feature = "host")]
-use crate::storage::local::{LocalSectionLock, LocalStateStorage};
+use crate::storage::local::LocalSectionLock;
 use crate::storage::{SectionLock, StateKey, StateStorage};
 use crate::write_error::WriteError;
 use camino::Utf8Path;
@@ -100,16 +100,18 @@ impl Repository {
         let scope = declared_scope(&manifest, scope)?.id.clone();
         let settings = settings?;
         let history = Arc::new(crate::state_store::GitHistory::new(root.clone()));
+        // A copy of a hosted project reads as local files and refuses each write.
+        let (storage, local) = crate::remote_copy::storage_of(&layout).map_err(OpenFailure::Io)?;
         Ok(Self::with_parts(
             RepositoryIdentity::new(root, scope, settings)
                 .with_dictionary(dictionary)
                 .with_history(history),
-            Arc::new(LocalStateStorage::new(layout.clone())),
+            storage,
             Arc::new(LocalSectionLock::new(layout.clone())),
             Some(Arc::new(crate::read_database::file::FileReadDatabase::new(
                 layout,
             ))),
-            true,
+            local,
         ))
     }
 

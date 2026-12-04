@@ -24,6 +24,7 @@ pub mod import;
 pub mod init;
 pub mod materialize;
 pub mod merge_jsonl;
+pub mod pull;
 pub mod registry;
 pub mod report;
 pub mod schema;

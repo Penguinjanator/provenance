@@ -217,6 +217,7 @@ pub fn set_project_dictionary(
     import: &DictionaryImport,
     index_directory: &std::path::Path,
 ) -> anyhow::Result<Utf8PathBuf> {
+    crate::remote_copy::refuse_writes(layout)?;
     crate::publication::with_repository_publication(layout, |_| {
         let path = dictionary_reference_path(layout);
         let reference = current_reference(layout)?.bytes_for(&import.identity)?;

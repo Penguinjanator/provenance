@@ -23,6 +23,7 @@ pub use crate::export::ExportInput;
 pub use crate::import::ImportInput;
 pub use crate::init::InitInput;
 pub use crate::merge_jsonl::MergeJsonlInput;
+pub use crate::pull::PullInput;
 pub use crate::report::{ReportBuildInput, ReportRenderInput};
 pub use crate::schema::SchemaShowInput;
 pub use crate::skills::{SkillsInstallInput, SkillsListInput, SkillsShowInput};
@@ -226,6 +227,7 @@ impl Command {
         Self::Repository(RepositoryCommand::Materialize),
         Self::Repository(RepositoryCommand::Export),
         Self::Repository(RepositoryCommand::Import),
+        Self::Repository(RepositoryCommand::Pull),
         Self::Repository(RepositoryCommand::MergeJsonl),
         Self::Repository(RepositoryCommand::Validate),
         Self::Repository(RepositoryCommand::SchemaShow),

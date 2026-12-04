@@ -102,7 +102,9 @@ fn refuse_to_replace_others(reviewers: &Reviewers) -> anyhow::Result<()> {
 
 /// Finishes an interrupted publication before initialization reads the
 /// repository. A directory with no `.provenance` has nothing to recover.
+/// A copy of a hosted project is refused before anything changes.
 pub fn recover_before_init(layout: &ProvenanceLayout) -> anyhow::Result<()> {
+    crate::remote_copy::refuse_writes(layout)?;
     match std::fs::symlink_metadata(layout.provenance_dir()) {
         Ok(_) => crate::publication::with_repository_publication(layout, |_| Ok(())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

@@ -7,6 +7,9 @@ use provenance_core::{protocol::failure::OperationFailure, ScopeId};
 use provenance_store::repository::{OpenFailure, Repository};
 use std::sync::Arc;
 
+/// The copy of a hosted project that a pull writes, and its read of the state wire.
+pub use provenance_store::remote_copy;
+
 /// Opens the repository at `repo` for `scope` and returns the host with its check adapter
 /// and its repository files.
 ///

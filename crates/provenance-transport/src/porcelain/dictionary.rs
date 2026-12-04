@@ -26,6 +26,7 @@ impl DictionaryImportPort for RepositoryPort {
 }
 
 fn import(pdf: &Utf8Path, repo: &Utf8Path) -> anyhow::Result<DictionaryImportOutput> {
+    provenance_store::remote_copy::refuse_writes(&ProvenanceLayout::new(repo.to_owned()))?;
     let bytes = std::fs::read(pdf)
         .map_err(|error| anyhow::anyhow!("read the dictionary PDF at {pdf}: {error}"))?;
     let import = provenance_ste100::import_dictionary(&bytes)

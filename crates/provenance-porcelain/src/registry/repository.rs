@@ -8,6 +8,7 @@ use crate::export::ExportInput;
 use crate::import::ImportInput;
 use crate::init::InitInput;
 use crate::merge_jsonl::MergeJsonlInput;
+use crate::pull::PullInput;
 use crate::schema::SchemaShowInput;
 use crate::validate::ValidateInput;
 
@@ -19,6 +20,7 @@ pub enum RepositoryCommand {
     Materialize,
     Export,
     Import,
+    Pull,
     MergeJsonl,
     Validate,
     SchemaShow,
@@ -39,6 +41,7 @@ schema_fn!(cargo_init_schema, CargoInitInput);
 schema_fn!(export_schema, ExportInput);
 schema_fn!(import_schema, ImportInput);
 schema_fn!(merge_jsonl_schema, MergeJsonlInput);
+schema_fn!(pull_schema, PullInput);
 schema_fn!(validate_schema, ValidateInput);
 schema_fn!(schema_show_schema, SchemaShowInput);
 schema_fn!(dictionary_import_schema, DictionaryImportInput);
@@ -96,6 +99,11 @@ const IMPORT_FIELDS: &[Field] = &[
         .doc("The scope export file to import: the JSON document that export writes."),
     Field::switch("dry_run").doc("Run each check of the import and write nothing."),
 ];
+
+const PULL_FIELDS: &[Field] = &[Field::text("project").required().doc(
+    "The project address, such as https://<host>/projects/<project>. The project key is read \
+     from the PROVENANCE_KEY environment variable.",
+)];
 
 const MERGE_JSONL_FIELDS: &[Field] = &[
     Field::text("base").required(),
@@ -168,6 +176,13 @@ pub(super) const fn declaration(command: RepositoryCommand) -> Declaration {
             Fields::new(IMPORT_FIELDS, import_schema),
         )
         .bound(),
+        RepositoryCommand::Pull => Declaration::named(
+            "pull",
+            "Copy the graph of a hosted project into this repository. The CLI reads the copy and \
+             refuses each write to it.",
+            Fields::new(PULL_FIELDS, pull_schema),
+        )
+        .bound_repository(),
         // Git runs merge-jsonl as a merge driver.
         RepositoryCommand::MergeJsonl => Declaration::named(
             "merge-jsonl",
