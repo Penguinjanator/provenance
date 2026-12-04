@@ -74,11 +74,17 @@ impl HalfWritten {
                 if matches!(event.kind, EventKind::Access(AccessKind::Open(_)))
                     && event.paths.contains(&manifest)
                 {
-                    let mut seen = seen.lock().unwrap();
-                    seen.seen += 1;
-                    if seen.seen == seen.complete_at {
-                        std::fs::rename(&prepared, &manifest).unwrap();
-                        seen.done = true;
+                    let completed = {
+                        let mut opens = seen.lock().unwrap();
+                        opens.seen += 1;
+                        let completed = opens.seen == opens.complete_at;
+                        if completed {
+                            std::fs::rename(&prepared, &manifest).unwrap();
+                            opens.done = true;
+                        }
+                        completed
+                    };
+                    if completed {
                         let _ = send.send(());
                     }
                 }
@@ -123,15 +129,20 @@ impl HalfWritten {
             let mut read_at = None;
             loop {
                 std::thread::sleep(Duration::from_millis(50));
-                let mut counts = counts.lock().unwrap();
-                if counts.done {
+                let (seen, done) = {
+                    let opens = counts.lock().unwrap();
+                    (opens.seen, opens.done)
+                };
+                if done {
                     break;
                 }
-                if counts.seen > base {
+                if seen > base {
                     let at = *read_at.get_or_insert_with(std::time::Instant::now);
                     if at.elapsed() >= AFTER_READ {
+                        // This thread is the only writer of the file, so no replacement
+                        // of the first part comes after the complete file.
                         std::fs::rename(&prepared, &manifest).unwrap();
-                        counts.done = true;
+                        counts.lock().unwrap().done = true;
                         let _ = send.send(());
                         break;
                     }
