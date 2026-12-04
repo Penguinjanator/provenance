@@ -36,7 +36,16 @@ pub fn save_in_two_steps(path: &Path, text: &str) {
 #[cfg(target_os = "linux")]
 pub struct HalfWritten {
     complete: std::sync::mpsc::Receiver<()>,
+    opens: std::sync::Arc<std::sync::Mutex<Opens>>,
     _watcher: notify::RecommendedWatcher,
+}
+
+/// The opens of the first part that a [`HalfWritten`] saw, and the open at which it writes
+/// the complete file.
+#[cfg(target_os = "linux")]
+struct Opens {
+    seen: usize,
+    complete_at: usize,
 }
 
 #[cfg(target_os = "linux")]
@@ -52,15 +61,20 @@ impl HalfWritten {
         std::fs::write(&prepared, text).unwrap();
         let (send, complete) = std::sync::mpsc::channel();
         let manifest = path.to_path_buf();
-        let mut seen = 0;
+        let counts = std::sync::Arc::new(std::sync::Mutex::new(Opens {
+            seen: 0,
+            complete_at: opens,
+        }));
+        let seen = counts.clone();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 let Ok(event) = event else { return };
                 if matches!(event.kind, EventKind::Access(AccessKind::Open(_)))
                     && event.paths.contains(&manifest)
                 {
-                    seen += 1;
-                    if seen == opens {
+                    let mut seen = seen.lock().unwrap();
+                    seen.seen += 1;
+                    if seen.seen == seen.complete_at {
                         std::fs::rename(&prepared, &manifest).unwrap();
                         let _ = send.send(());
                     }
@@ -73,8 +87,31 @@ impl HalfWritten {
         super::replace_file(path, &text[..text.len() / 2]);
         Self {
             complete,
+            opens: counts,
             _watcher: watcher,
         }
+    }
+
+    /// Replaces the manifest with the first half of `text`, and waits until no process opens
+    /// it for a time longer than the wait of a reader for the file to stop changing. Then the
+    /// complete file replaces it at the `opens`-th open that comes after the wait. So the
+    /// counted opens are only those of the readers that start after this call.
+    pub fn start_after_quiet(path: &Path, text: &str, opens: usize) -> Self {
+        const QUIET: Duration = Duration::from_millis(1500);
+        let write = Self::start(path, text, usize::MAX);
+        let mut last = usize::MAX;
+        loop {
+            let seen = write.opens.lock().unwrap().seen;
+            if seen == last {
+                break;
+            }
+            last = seen;
+            std::thread::sleep(QUIET);
+        }
+        let mut counts = write.opens.lock().unwrap();
+        counts.complete_at = counts.seen + opens;
+        drop(counts);
+        write
     }
 
     /// Waits until the complete file replaced the first part.
