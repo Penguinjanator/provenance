@@ -1,4 +1,4 @@
-Copy the graph of a hosted project into this repository. The CLI reads the copy and refuses each write to it.
+Copy the graph of a hosted project into this repository. Reads work on the copy, and each write to it is refused.
 
 Usage: provenance pull [OPTIONS] --project <PROJECT>
 

@@ -55,7 +55,23 @@ fn reads(repo: &str) -> Vec<Vec<String>> {
     ]
 }
 
-/// The exit code and output of each read.
+/// The lines of the projection stamp that name the cache file and its pass
+/// count. A copy has its own cache, so these lines differ.
+const CACHE_LINES: [&str; 2] = ["\"instance_id\":", "\"serial\":"];
+
+/// `text` without the lines of [`CACHE_LINES`].
+fn without_cache_lines(text: &str) -> String {
+    text.lines()
+        .filter(|line| {
+            !CACHE_LINES
+                .iter()
+                .any(|name| line.trim_start().starts_with(name))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The exit code and output of each read, without the cache lines.
 fn answers(repo: &str) -> Vec<(Option<i32>, String, String)> {
     reads(repo)
         .iter()
@@ -64,8 +80,8 @@ fn answers(repo: &str) -> Vec<(Option<i32>, String, String)> {
             let output = provenance(repo, &args, None);
             (
                 output.status.code(),
-                text(&output.stdout),
-                text(&output.stderr),
+                without_cache_lines(&text(&output.stdout)),
+                without_cache_lines(&text(&output.stderr)),
             )
         })
         .collect()

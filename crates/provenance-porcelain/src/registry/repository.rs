@@ -178,8 +178,8 @@ pub(super) const fn declaration(command: RepositoryCommand) -> Declaration {
         .bound(),
         RepositoryCommand::Pull => Declaration::named(
             "pull",
-            "Copy the graph of a hosted project into this repository. The CLI reads the copy and \
-             refuses each write to it.",
+            "Copy the graph of a hosted project into this repository. Reads work on the copy, and \
+             each write to it is refused.",
             Fields::new(PULL_FIELDS, pull_schema),
         )
         .bound_repository(),
