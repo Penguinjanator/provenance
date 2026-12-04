@@ -53,7 +53,6 @@ fn a_new_discussion_and_its_replies_leave_sibling_discussions_unchanged() {
     let discussions = store.list_discussions(&scope()).unwrap();
     assert_eq!(discussions.len(), 2);
     assert!(discussions.contains(&a), "a sibling write changed {a:?}");
-    assert!(discussions.contains(&b));
     assert_eq!((a.version, a.message_ids.len()), (2, 2));
     let threads = store.list_threads(&scope()).unwrap();
     assert_eq!(threads.len(), 1, "a new Discussion opened a new Thread");

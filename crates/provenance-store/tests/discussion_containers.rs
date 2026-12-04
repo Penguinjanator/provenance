@@ -74,6 +74,17 @@ fn reply_reconciles_siblings_but_cannot_move_a_losing_discussion() {
         .is_err());
     let b = start(&store, "new_root");
     assert_eq!(b.thread_id.as_str(), "older");
+    assert_eq!(
+        store
+            .list_threads(&scope())
+            .unwrap()
+            .iter()
+            .find(|t| t.id == a.thread_id)
+            .unwrap()
+            .status,
+        ThreadStatus::Archived,
+        "a new Discussion did not archive the Thread that lost"
+    );
     let messages = store.list_messages(&scope()).unwrap();
     assert_eq!(
         messages

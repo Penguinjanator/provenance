@@ -26,11 +26,11 @@ pub fn choose_canonical_active_thread(threads: &[Thread]) -> Option<&Thread> {
 
 /// Archives every active thread of a record apart from the canonical one.
 ///
-/// A record can carry several active threads. When a write picks the canonical
-/// one, the same write archives every other active thread of that record, so
-/// the record converges to one active thread. Threads that are resolved or
-/// archived keep the status they have, and threads belonging to other records
-/// are left alone.
+/// When a write adds a message to a record, the same write archives each
+/// active thread of that record other than the canonical one. A status change
+/// adds no message and archives no thread. Threads that are resolved or
+/// archived keep the status they have, and threads of other records are left
+/// alone.
 ///
 /// Posting reconciles rather than refuses: nothing sweeps the whole shard. A
 /// record that somehow gained active siblings is repaired the next time anyone
