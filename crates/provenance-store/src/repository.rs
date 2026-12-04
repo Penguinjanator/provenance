@@ -7,7 +7,7 @@
 
 use crate::cache::{CatchUpRunning, PassClaim, PassSlot};
 #[cfg(feature = "host")]
-use crate::layout::with_initialized_graph;
+use crate::layout::with_initialized_graph_read;
 #[cfg(feature = "host")]
 use crate::layout::GraphNotInitialized;
 use crate::layout::ProvenanceLayout;
@@ -323,7 +323,8 @@ impl Repository {
 
     /// A store over one consistent view of the canonical state.
     ///
-    /// The view is read in the publication section, after recovery; a handle
+    /// The view is read in a shared publication section, after recovery, so
+    /// views do not wait for each other; a handle
     /// that holds a section reads in that section and takes no second lock.
     /// The store answers every list and the manifest from the view, with no
     /// disk access, and refuses every write and stage. Derived state, such as
@@ -332,7 +333,7 @@ impl Repository {
     pub fn view(&self) -> anyhow::Result<StateStore> {
         let view = self
             .store()
-            .with_repository_publication(|_| Ok(self.storage().read_view()?))?;
+            .with_repository_read(|_| Ok(self.storage().read_view()?))?;
         Ok(StateStore::over_view(
             self.inner.identity.clone(),
             self.inner.layout.clone(),
@@ -443,7 +444,7 @@ type OpenFiles = (
 #[rule("rule_open_reads_settings_in_the_section")]
 #[cfg(feature = "host")]
 fn read_in_gate(layout: &ProvenanceLayout) -> anyhow::Result<(Manifest, OpenFiles)> {
-    with_initialized_graph(layout, |manifest| {
+    with_initialized_graph_read(layout, |manifest| {
         let settings = Settings::load(layout);
         let dictionary = crate::dictionary_reference::load_project_dictionary(layout);
         Ok((manifest, (settings, dictionary)))

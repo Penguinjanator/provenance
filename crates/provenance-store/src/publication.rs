@@ -29,9 +29,9 @@ use crate::storage::local::{
 };
 #[cfg(feature = "host")]
 pub use crate::storage::local::{write_publication_marker, PublicationPhase};
+pub(crate) use guard::SectionHandle;
 #[cfg(feature = "host")]
 pub use guard::publication_guard;
-pub(crate) use guard::SectionHandle;
 pub use guard::{with_publication_guard, PublicationGuard};
 pub use holders::PublicationHeld;
 pub(crate) use holders::{enter, held_here, refuse_if_held, HolderKind};
@@ -86,6 +86,38 @@ pub(crate) fn with_repository_publication_checked<R>(
         },
         operation,
     )
+}
+
+/// Takes the publication lock of `layout` for reads only, runs `check`, then
+/// `operation`. An entry that finds recovery to do takes the lock exclusive
+/// for the recovery and the read. Only a store that holds the section may
+/// call into it again.
+#[cfg(feature = "host")]
+pub(crate) fn with_repository_read_checked<R>(
+    layout: &ProvenanceLayout,
+    check: impl Fn() -> anyhow::Result<()>,
+    operation: impl FnOnce() -> anyhow::Result<R>,
+) -> anyhow::Result<R> {
+    enter_section(
+        layout,
+        || {
+            Ok(Box::new(
+                LocalSectionLock::new(layout.clone()).acquire_shared_checked(check)?,
+            ))
+        },
+        operation,
+    )
+}
+
+/// Holds the section `lock` of the repository at `layout` for reads only,
+/// then runs `operation`. Other readers may hold the section at the same
+/// time.
+pub(crate) fn with_read_section<R>(
+    layout: &ProvenanceLayout,
+    lock: &dyn SectionLock,
+    operation: impl FnOnce() -> anyhow::Result<R>,
+) -> anyhow::Result<R> {
+    enter_section(layout, || lock.acquire_shared(), operation)
 }
 
 /// Takes the section `lock` of the repository at `layout`, then runs
@@ -323,6 +355,7 @@ impl crate::state_store::StateStore {
         mut writes: WriteSet,
         publish: impl FnOnce(WriteSet) -> Result<(), crate::storage::PublishFailure>,
     ) -> anyhow::Result<()> {
+        self.ensure_not_shared()?;
         let Some(view) = self.section_view() else {
             return publish(writes).map_err(crate::write_error::publish_failure);
         };
@@ -357,6 +390,9 @@ mod held_file_tests;
 #[cfg(test)]
 #[cfg(feature = "host")]
 mod read_only_tests;
+#[cfg(test)]
+#[cfg(feature = "host")]
+mod shared_tests;
 #[cfg(test)]
 #[cfg(feature = "host")]
 mod tests;

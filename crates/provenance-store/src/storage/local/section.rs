@@ -3,13 +3,14 @@
 //! the recovery of an interrupted publication before the section runs.
 
 use super::recovery::{create_real_directory, recover_pending_publication};
-use super::transactions::{contained_directory, TransactionKind};
+use super::transactions::{contained_directory, recovery_needed, TransactionKind};
 use crate::layout::ProvenanceLayout;
 use crate::publication::recover_pending_source_edit;
 use crate::storage::SectionLock;
 use anyhow::Context;
 use camino::{Utf8Path, Utf8PathBuf};
 use fs2::FileExt;
+use provenance_macros::rule;
 use std::fs::{File, OpenOptions};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -21,6 +22,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// back a publication that a crash interrupted and removes the data of each
 /// write that stopped before its marker. Other processes take the same lock
 /// file, so the section also excludes them.
+///
+/// A shared acquire takes the lock file in shared mode, so reads do not
+/// wait for each other. Each acquire first takes the turnstile lock file: a
+/// reader releases it once it holds the shared lock, a writer once it holds
+/// the exclusive lock. So a waiting writer stops new readers.
 #[derive(Clone, Debug)]
 pub struct LocalSectionLock {
     layout: ProvenanceLayout,
@@ -38,13 +44,41 @@ impl LocalSectionLock {
         check: impl FnOnce() -> anyhow::Result<()>,
     ) -> anyhow::Result<LockedPublicationFile> {
         prepare_publication_lock(&self.layout)?;
-        let mut lock = LockedPublicationFile::acquire(&self.layout.publication_lock_path())?;
+        let mut lock = self.through_turnstile(LockMode::Exclusive)?;
         check()?;
         prepare_transaction_dirs(&self.layout)?;
         recover_pending(&self.layout)?;
         let identity = crate::publication::publication_lock_identity(&self.layout)?;
         lock.held = Some(HeldSection::record(identity));
         Ok(lock)
+    }
+
+    /// Takes the lock in shared mode and runs `check`. When the entry has
+    /// recovery to do, it releases the shared lock and enters as
+    /// [`Self::acquire_checked`] does, so the read sees the recovered state.
+    /// No writer holds the lock beside a reader, so the work that the entry
+    /// finds is the data of a write that stopped.
+    #[rule("rule_shared_entry_recovers_under_the_exclusive_lock")]
+    pub fn acquire_shared_checked(
+        &self,
+        check: impl Fn() -> anyhow::Result<()>,
+    ) -> anyhow::Result<LockedPublicationFile> {
+        prepare_publication_lock(&self.layout)?;
+        let lock = self.through_turnstile(LockMode::Shared)?;
+        check()?;
+        if transaction_dirs_exist(&self.layout)? && !recovery_needed(&self.layout)? {
+            return Ok(lock);
+        }
+        drop(lock);
+        self.acquire_checked(check)
+    }
+
+    /// Takes the turnstile, then the publication lock in `mode`, then
+    /// releases the turnstile.
+    #[rule("rule_read_waits_for_a_waiting_write")]
+    fn through_turnstile(&self, mode: LockMode) -> anyhow::Result<LockedPublicationFile> {
+        let _turnstile = LockedPublicationFile::acquire(&self.layout.publication_turnstile_path())?;
+        LockedPublicationFile::lock(&self.layout.publication_lock_path(), mode)
     }
 }
 
@@ -60,6 +94,17 @@ impl SectionLock for LocalSectionLock {
     fn acquire(&self) -> anyhow::Result<Box<dyn Send>> {
         Ok(Box::new(self.acquire_checked(|| Ok(()))?))
     }
+
+    fn acquire_shared(&self) -> anyhow::Result<Box<dyn Send>> {
+        Ok(Box::new(self.acquire_shared_checked(|| Ok(()))?))
+    }
+}
+
+/// How a holder takes the publication lock file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockMode {
+    Exclusive,
+    Shared,
 }
 
 /// An advisory lock on an open publication lock file. Released on drop.
@@ -74,7 +119,13 @@ pub struct LockedPublicationFile {
 }
 
 impl LockedPublicationFile {
+    /// Takes the lock file at `path` in exclusive mode.
     pub fn acquire(path: &Utf8Path) -> anyhow::Result<Self> {
+        Self::lock(path, LockMode::Exclusive)
+    }
+
+    /// Takes the lock file at `path` in `mode`.
+    pub fn lock(path: &Utf8Path, mode: LockMode) -> anyhow::Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -85,8 +136,11 @@ impl LockedPublicationFile {
             .truncate(false)
             .open(path)
             .with_context(|| format!("open publication lock {path}"))?;
-        file.lock_exclusive()
-            .with_context(|| format!("acquire publication lock {path}"))?;
+        match mode {
+            LockMode::Exclusive => file.lock_exclusive(),
+            LockMode::Shared => FileExt::lock_shared(&file),
+        }
+        .with_context(|| format!("acquire publication lock {path}"))?;
         Ok(Self { file, held: None })
     }
 }
@@ -184,6 +238,28 @@ pub fn canonical_utf8(path: &Utf8Path, description: &str) -> anyhow::Result<Utf8
         dunce::canonicalize(path).with_context(|| format!("resolve {description} {path}"))?;
     Utf8PathBuf::from_path_buf(resolved)
         .map_err(|path| crate::refusal::fault!("{description} is not UTF-8: {}", path.display()))
+}
+
+/// Whether both transaction directories exist, with the checks that
+/// [`prepare_transaction_dirs`] makes; it creates nothing. A directory that
+/// is not there is work for the exclusive entry.
+fn transaction_dirs_exist(layout: &ProvenanceLayout) -> anyhow::Result<bool> {
+    for directory in [
+        layout.import_transactions_dir(),
+        layout.source_edit_transactions_dir(),
+    ] {
+        match std::fs::symlink_metadata(&directory) {
+            Ok(metadata) => crate::write_error::ensure!(
+                Fault,
+                metadata.file_type().is_dir() && !metadata.file_type().is_symlink(),
+                "publication lock path contains a symlink component: {directory}"
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    contained_directory(layout, TransactionKind::Import)?;
+    Ok(true)
 }
 
 fn prepare_transaction_dirs(layout: &ProvenanceLayout) -> anyhow::Result<()> {

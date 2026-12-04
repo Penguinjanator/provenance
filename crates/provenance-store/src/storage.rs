@@ -375,6 +375,12 @@ pub trait StateStorage: Send + Sync + std::fmt::Debug {
 pub trait SectionLock: Send + Sync + std::fmt::Debug {
     /// Holds the section until the returned value drops.
     fn acquire(&self) -> anyhow::Result<Box<dyn Send>>;
+
+    /// Holds the section for reads only; other shared holders may hold it
+    /// too. The default takes the exclusive section.
+    fn acquire_shared(&self) -> anyhow::Result<Box<dyn Send>> {
+        self.acquire()
+    }
 }
 
 /// Where an adapter that holds canonical state in memory keeps each write

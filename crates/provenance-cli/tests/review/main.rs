@@ -65,6 +65,8 @@ mod cli_review_reviewer;
 mod cli_review_session;
 #[path = "../cli_review_settled_read.rs"]
 mod cli_review_settled_read;
+#[path = "../cli_review_shared_lock.rs"]
+mod cli_review_shared_lock;
 #[path = "../cli_review_startup.rs"]
 mod cli_review_startup;
 #[path = "../cli_review_submission_characterization.rs"]

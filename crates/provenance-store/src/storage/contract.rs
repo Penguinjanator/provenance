@@ -4,9 +4,12 @@
 //! own means, not through the port, and runs each port call in the section
 //! that the adapter needs.
 
-use super::{Atomicity, PublishFailure, Revision, StateKey, StateStorage, StateView, WriteSet};
+use super::{
+    Atomicity, PublishFailure, Revision, SectionLock, StateKey, StateStorage, StateView, WriteSet,
+};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
 
 /// One adapter under test.
 pub trait Harness {
@@ -92,6 +95,88 @@ pub use view::{
     empty_state_reads_as_an_empty_view, revision_follows_every_key_and_byte,
     view_returns_every_key_with_its_bytes,
 };
+
+/// The shared mode of a section lock that has one.
+///
+/// Two shared holders hold the section at once, an exclusive acquire waits
+/// for them, and a shared acquire that starts while it waits gets the
+/// section after it.
+pub fn shared_holders_share_and_a_waiting_write_goes_first(lock: &Arc<dyn SectionLock>) {
+    // An exclusive section first, for an adapter that prepares its lock.
+    drop(lock.acquire().unwrap());
+    let first = lock.acquire_shared().unwrap();
+    let second = spawn_acquire(lock, false)
+        .recv_timeout(Duration::from_secs(10))
+        .expect("a second shared holder holds the section beside the first");
+    let (order, entered) = mpsc::channel();
+    let writer = spawn_entry(lock, true, "write", order.clone());
+    std::thread::sleep(Duration::from_millis(300));
+    let reader = spawn_entry(lock, false, "read", order);
+    assert!(
+        entered.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the write waits for the shared holders, and the new read for the write"
+    );
+    drop((first, second));
+    let order: Vec<&str> = entered.iter().take(2).collect();
+    writer.join().unwrap();
+    reader.join().unwrap();
+    assert_eq!(order, ["write", "read"]);
+}
+
+fn spawn_acquire(lock: &Arc<dyn SectionLock>, exclusive: bool) -> mpsc::Receiver<Box<dyn Send>> {
+    let lock = Arc::clone(lock);
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let held = if exclusive {
+            lock.acquire()
+        } else {
+            lock.acquire_shared()
+        };
+        let _ = sender.send(held.unwrap());
+    });
+    receiver
+}
+
+fn spawn_entry(
+    lock: &Arc<dyn SectionLock>,
+    exclusive: bool,
+    name: &'static str,
+    order: mpsc::Sender<&'static str>,
+) -> std::thread::JoinHandle<()> {
+    let held = spawn_acquire(lock, exclusive);
+    std::thread::spawn(move || {
+        let held = held.recv().unwrap();
+        order.send(name).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        drop(held);
+    })
+}
+
+#[cfg(test)]
+mod section_lock_tests {
+    use super::shared_holders_share_and_a_waiting_write_goes_first;
+    use crate::storage::memory::MemorySectionLock;
+    use provenance_macros::verifies;
+    use std::sync::Arc;
+
+    #[test]
+    #[verifies("rule_read_waits_for_a_waiting_write", examples)]
+    fn the_memory_lock_shares_reads_and_a_waiting_write_goes_first() {
+        let lock: Arc<dyn crate::storage::SectionLock> = Arc::new(MemorySectionLock::default());
+        shared_holders_share_and_a_waiting_write_goes_first(&lock);
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    #[verifies("rule_read_waits_for_a_waiting_write", examples)]
+    fn the_local_lock_shares_reads_and_a_waiting_write_goes_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let repository = crate::cache::tests::fixtures::initialized(dir.path());
+        let lock = crate::storage::local::LocalSectionLock::new(repository.layout().clone());
+        let lock: Arc<dyn crate::storage::SectionLock> = Arc::new(lock);
+        shared_holders_share_and_a_waiting_write_goes_first(&lock);
+    }
+}
 
 #[cfg(all(test, feature = "host"))]
 mod local_harness;

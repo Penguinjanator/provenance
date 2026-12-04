@@ -15,7 +15,7 @@
 use crate::cache::CatchUpRunning;
 use crate::layout::ProvenanceLayout;
 use crate::repository::Repository;
-use crate::state_store::SectionView;
+use crate::state_store::{SectionMode, SectionView};
 #[cfg(all(test, feature = "host"))]
 pub(super) use crate::storage::local::LockedPublicationFile;
 use provenance_macros::rule;
@@ -86,9 +86,24 @@ impl PublicationGuard {
 pub struct SectionHandle {
     open: Arc<AtomicBool>,
     view: Arc<SectionView>,
+    mode: SectionMode,
 }
 
 impl SectionHandle {
+    /// An open section in `mode`.
+    fn opened(mode: SectionMode) -> Self {
+        Self {
+            open: Arc::new(AtomicBool::new(true)),
+            view: Arc::default(),
+            mode,
+        }
+    }
+
+    /// How the stores of this section hold it.
+    pub(crate) const fn mode(&self) -> SectionMode {
+        self.mode
+    }
+
     /// The view that the stores of this section read and write.
     pub(crate) fn view(&self) -> Arc<SectionView> {
         Arc::clone(&self.view)
@@ -131,10 +146,7 @@ pub fn with_publication_guard<R>(
     }
     let lock = repository.section_lock();
     super::with_section(repository.layout(), lock.as_ref(), || {
-        let section = SectionHandle {
-            open: Arc::new(AtomicBool::new(true)),
-            view: Arc::default(),
-        };
+        let section = SectionHandle::opened(SectionMode::Exclusive);
         let _close = SectionClose(section.clone());
         operation(&PublicationGuard {
             _lock: None,
@@ -168,10 +180,7 @@ pub async fn publication_guard(repository: &Repository) -> anyhow::Result<Public
     let repository = repository.clone();
     tokio::task::spawn_blocking(move || {
         let lock = repository.section_lock().acquire()?;
-        let section = SectionHandle {
-            open: Arc::new(AtomicBool::new(true)),
-            view: Arc::default(),
-        };
+        let section = SectionHandle::opened(SectionMode::Exclusive);
         // The section closes before the lock is released.
         let held: Box<dyn Send> = Box::new((SectionClose(section.clone()), lock));
         Ok(PublicationGuard {

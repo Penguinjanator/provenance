@@ -73,6 +73,14 @@ impl ProvenanceLayout {
             .join("locks")
             .join("repository.publication.lock")
     }
+    /// The lock that each entry of the publication section takes before the
+    /// publication lock. A writer holds it while it waits for the readers,
+    /// so new readers wait for the writer.
+    pub fn publication_turnstile_path(&self) -> Utf8PathBuf {
+        self.cache_dir()
+            .join("locks")
+            .join("repository.publication.turnstile.lock")
+    }
     /// The file of the key that signs read cursors.
     #[cfg(feature = "host")]
     pub(crate) fn cursor_key_path(&self) -> Utf8PathBuf {
@@ -152,44 +160,72 @@ pub fn with_initialized_graph<R>(
     layout: &ProvenanceLayout,
     operation: impl FnOnce(Manifest) -> anyhow::Result<R>,
 ) -> anyhow::Result<R> {
+    initialized_graph(
+        layout,
+        crate::storage::local::LockMode::Exclusive,
+        operation,
+    )
+}
+
+/// Like [`with_initialized_graph`], but `operation` only reads: other reads
+/// hold the section at the same time.
+#[cfg(feature = "host")]
+pub(crate) fn with_initialized_graph_read<R>(
+    layout: &ProvenanceLayout,
+    operation: impl FnOnce(Manifest) -> anyhow::Result<R>,
+) -> anyhow::Result<R> {
+    initialized_graph(layout, crate::storage::local::LockMode::Shared, operation)
+}
+
+#[cfg(feature = "host")]
+fn initialized_graph<R>(
+    layout: &ProvenanceLayout,
+    mode: crate::storage::local::LockMode,
+    operation: impl FnOnce(Manifest) -> anyhow::Result<R>,
+) -> anyhow::Result<R> {
     if !path_exists(&layout.manifest_path())? && !publication_can_run(layout)? {
         return Err(GraphNotInitialized.into());
     }
-    crate::publication::with_repository_publication_checked(
-        layout,
-        || {
-            if !path_exists(&layout.manifest_path())?
-                && !path_exists(&layout.publication_marker_path())?
-            {
+    let check = || {
+        if !path_exists(&layout.manifest_path())?
+            && !path_exists(&layout.publication_marker_path())?
+        {
+            return Err(GraphNotInitialized.into());
+        }
+        Ok(())
+    };
+    let read = || {
+        let path = layout.manifest_path();
+        let manifest = match std::fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => {
+                crate::state_store::parse_manifest(&path, &std::fs::read(&path)?)?
+            }
+            Ok(_) => {
+                return Err(crate::refusal::fault!(
+                    "Provenance graph manifest is not a file"
+                ))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                crate::write_error::ensure!(
+                    Fault,
+                    !path_exists(&path)?,
+                    "Provenance graph manifest is not a file"
+                );
                 return Err(GraphNotInitialized.into());
             }
-            Ok(())
-        },
-        || {
-            let path = layout.manifest_path();
-            let manifest = match std::fs::metadata(&path) {
-                Ok(metadata) if metadata.is_file() => {
-                    crate::state_store::parse_manifest(&path, &std::fs::read(&path)?)?
-                }
-                Ok(_) => {
-                    return Err(crate::refusal::fault!(
-                        "Provenance graph manifest is not a file"
-                    ))
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    crate::write_error::ensure!(
-                        Fault,
-                        !path_exists(&path)?,
-                        "Provenance graph manifest is not a file"
-                    );
-                    return Err(GraphNotInitialized.into());
-                }
-                Err(error) => return Err(error.into()),
-            };
-            manifest.ensure_has_scopes()?;
-            operation(manifest)
-        },
-    )
+            Err(error) => return Err(error.into()),
+        };
+        manifest.ensure_has_scopes()?;
+        operation(manifest)
+    };
+    match mode {
+        crate::storage::local::LockMode::Exclusive => {
+            crate::publication::with_repository_publication_checked(layout, check, read)
+        }
+        crate::storage::local::LockMode::Shared => {
+            crate::publication::with_repository_read_checked(layout, check, read)
+        }
+    }
 }
 
 /// Runs a repository-wide operation after the initialized-graph gate, with a
