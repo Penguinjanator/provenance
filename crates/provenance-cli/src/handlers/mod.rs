@@ -5,7 +5,7 @@ use provenance_porcelain::export::Document;
 use provenance_porcelain::init::InitReport;
 use provenance_porcelain::registry::{
     self, CargoInitInput, DictionaryImportInput, DictionaryStatusInput, ExportInput, GraphCommand,
-    ImportInput, InitInput, MergeJsonlInput, ReportBuildInput, ReportRenderInput,
+    ImportInput, InitInput, MergeJsonlInput, PullInput, ReportBuildInput, ReportRenderInput,
     RepositoryCommand, SchemaShowInput, SkillsInstallInput, SkillsListInput, SkillsShowInput,
     SwarmBacktraceLandInput, ValidateInput, WorkspaceCommand,
 };
@@ -45,6 +45,7 @@ pub(super) enum RepositoryInput {
     Materialize(BoundContext),
     Export(ExportInput, BoundContext),
     Import(ImportInput, BoundContext),
+    Pull(PullInput, BoundContext),
     MergeJsonl(MergeJsonlInput),
     Validate(ValidateInput),
     SchemaShow(SchemaShowInput),
@@ -79,6 +80,7 @@ impl RepositoryInput {
             }
             RepositoryCommand::Export => read!(Export, bound),
             RepositoryCommand::Import => read!(Import, bound),
+            RepositoryCommand::Pull => read!(Pull, bound),
             RepositoryCommand::MergeJsonl => read!(MergeJsonl),
             RepositoryCommand::Validate => read!(Validate),
             RepositoryCommand::SchemaShow => read!(SchemaShow),
@@ -112,6 +114,11 @@ pub(super) async fn repository_command(input: RepositoryInput, quiet: bool) -> a
             let json = context.json;
             let result = work(context).import(input).await?;
             print(json, &result, provenance_porcelain::import::render_readable)
+        }
+        RepositoryInput::Pull(input, context) => {
+            let json = context.json;
+            let result = crate::remote::pull(&input, &context)?;
+            print(json, &result, provenance_porcelain::pull::render_readable)
         }
         RepositoryInput::MergeJsonl(input) => {
             flag_value(&input.format, JsonFormat::from_flag)?;

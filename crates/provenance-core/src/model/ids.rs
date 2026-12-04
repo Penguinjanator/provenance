@@ -124,6 +124,7 @@ pub const RESERVED_RECORD_IDS: &[&str] = &[
     "orphans",
     "prime",
     "proposals",
+    "pull",
     "questions",
     "release",
     "reply",

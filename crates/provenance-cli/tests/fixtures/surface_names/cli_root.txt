@@ -8,6 +8,7 @@ Commands:
   materialize      Build the local query cache again from the graph files of the repository.
   export           Write the records of one scope as a scope export file.
   import           Replace the records of one scope with a scope export file and delete each record that is not in the file.
+  pull             Copy the graph of a hosted project into this repository. Reads work on the copy, and each write to it is refused.
   validate         Check one artifact file against its schema and its record checks.
   schema           Show the JSON Schema of one artifact type.
   dictionary       Import and report the ASD-STE100 dictionary that the statement check uses.

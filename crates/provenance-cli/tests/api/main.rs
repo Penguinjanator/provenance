@@ -7,6 +7,8 @@
 
 #[path = "../support"]
 mod support {
+    #[allow(dead_code)]
+    pub mod hosted_project;
     pub mod record_review;
     pub mod review_paths;
 }
@@ -54,6 +56,8 @@ mod cli_mcp_write_actor_parity;
 mod cli_message_actor;
 #[path = "../cli_message_row_actor.rs"]
 mod cli_message_row_actor;
+#[path = "../cli_remote_copy_mcp.rs"]
+mod cli_remote_copy_mcp;
 #[path = "../cli_state_shard_repeated_field.rs"]
 mod cli_state_shard_repeated_field;
 #[path = "../porcelain_api.rs"]

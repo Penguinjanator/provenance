@@ -37,6 +37,8 @@ fn import_scope(
     input: &Utf8Path,
     dry_run: bool,
 ) -> anyhow::Result<ImportOutput> {
+    // A copy of a hosted project takes no import, also no dry run.
+    provenance_store::remote_copy::refuse_writes(&ProvenanceLayout::new(context.repo.clone()))?;
     let input = std::fs::read_to_string(input)?;
     let exported = deserialize_scope_export(&input)?;
     let repository = context.open()?;

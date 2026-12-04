@@ -103,6 +103,9 @@ mod tests;
 mod misreporting;
 
 #[cfg(test)]
+mod read_only_tests;
+
+#[cfg(test)]
 mod persisting;
 
 #[cfg(test)]

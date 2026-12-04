@@ -144,6 +144,7 @@ const OUTCOMES: &[(&str, &str)] = &[
     ("materialize --format json", ACCEPTED),
     ("export --format json", ACCEPTED),
     ("import --input damaged --format json", "operation_failed"),
+    ("pull --project damaged --format json", "operation_failed"),
     (
         "merge-jsonl damaged damaged damaged --format json",
         "invalid_state_file",

@@ -35,6 +35,7 @@ pub const EXPOSED: &[Command] = &[
     Command::Repository(RepositoryCommand::Materialize),
     Command::Repository(RepositoryCommand::Export),
     Command::Repository(RepositoryCommand::Import),
+    Command::Repository(RepositoryCommand::Pull),
     Command::Repository(RepositoryCommand::MergeJsonl),
     Command::Repository(RepositoryCommand::Validate),
     Command::Repository(RepositoryCommand::SchemaShow),

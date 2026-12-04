@@ -26,6 +26,7 @@ pub mod contract;
 #[cfg(feature = "host")]
 pub mod local;
 pub mod memory;
+pub mod read_only;
 
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};

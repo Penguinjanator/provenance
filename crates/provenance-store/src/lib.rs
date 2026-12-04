@@ -48,6 +48,8 @@ pub mod operations;
 pub mod publication;
 pub mod read_database;
 pub(crate) mod refusal;
+#[cfg(feature = "host")]
+pub mod remote_copy;
 pub mod repository;
 #[cfg(feature = "host")]
 pub mod repository_init;
