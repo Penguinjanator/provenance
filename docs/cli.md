@@ -231,25 +231,49 @@ repository, render a report, manage the host, or perform another product task:
 of a hosted project into the repository of `--repo` (default `.`). The command
 reads the project key from the `PROVENANCE_KEY` environment variable and sends
 it as a bearer token to `GET <project address>/state`. It writes no key to a
-file, to the output or to an error text.
+file, to the output or to an error text. The project address must be an
+`https` address. An `http` address is taken only for a loopback host
+(`localhost`, `127.0.0.1` or `::1`), because `http` sends the key in clear
+text. An address with a user, a password, a query or a fragment is refused.
 
 The pull writes the state below `.provenance/state` as one set, and
 `.provenance/remote.json` with the project address and the revision of the
-copy. The first pull also writes `.provenance/.gitignore`, so Git ignores the
-copy. A second pull sends the revision of the copy in `If-None-Match`; when the
-project has not changed, the service answers `304` and the pull writes nothing.
-A failed pull keeps the last copy and exits with code 1. A key that the project
-does not hold (`401`) and a project that is not found or holds no graph (`404`)
-give a text with the status and no key. A repository whose own files hold a
-graph refuses the pull and does not change.
+copy. The first pull also writes `.provenance/.gitignore` with the line `*`.
+A later pull sends the revision of the state files in `If-None-Match`; when
+the project has the same revision, the service answers `304` and the pull
+writes nothing. A copy whose files changed thus gets the state of the project
+again. An answer that is larger than 64 MiB, or whose revision is not the
+digest of its entries, is refused before a write.
 
-On a copy, the reads (`get`, `trace`, `search`, `api` reads, `export`, `check`
-and `check --bindings`) answer as on the same graph in files. Each write is
-refused with `access_denied` and exit code 1: record and Discussion actions,
-`api` writes, `import`, `materialize`, `init`, and `dictionary import`. The
-text names the hosted MCP address `<project address>/mcp`, where an agent
-writes to the project, and the file route `<project address>/files`, where a
-person adds a file Source. Run `provenance pull` again to update the copy.
+A failed pull keeps the last copy and exits with code 1. A failed first pull
+removes the marker and the `.gitignore` that it wrote, so `provenance init`
+works in the directory as before. A key that the project does not hold (`401`)
+and a project that is not found or holds no graph (`404`) give a text with the
+status and no key.
+
+The first pull is refused, and the repository does not change, when:
+
+- the state directory holds a file: the graph of the repository is in its own
+  files.
+- `.provenance/.gitignore` holds other lines than `*`. Move those lines to a
+  `.gitignore` outside `.provenance`, then pull again.
+- Git tracks a file below `.provenance/state`. Remove the files from Git with
+  `git rm -r --cached .provenance/state`, commit, then pull again.
+
+With the `.gitignore` of a copy, Git shows no file of the copy as new or
+changed. A file below `.provenance` that Git tracks, such as
+`.provenance/settings.json`, stays tracked, and Git shows a change to it as
+before.
+
+On a copy, the reads (`get`, `trace`, `search`, `api` reads, `export`, `check`,
+`check --graph` and `check --bindings`) answer as on the same graph in files.
+Each write is refused with the failure kind `remote_graph` and exit code 1:
+record and Discussion actions, `api` writes, MCP writes, `import` (also
+`--dry-run`), `materialize`, `init`, and `dictionary import`. The failure gives
+the project address in `project`. Its text names the hosted MCP address
+`<project address>/mcp`, where an agent writes to the project, and the file
+route `<project address>/files`, where a person adds a file Source. Run
+`provenance pull` again to update the copy.
 
 A repository with no `.provenance/remote.json` works as before.
 

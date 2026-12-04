@@ -6,5 +6,5 @@ Options:
       --quiet              Drop the advisory notes commands print alongside their output, such as the warning that this repository has no shaping skills installed
       --repo <REPO>        [default: .]
       --format <FORMAT>    [possible values: json]
-      --project <PROJECT>  The project address, such as https://<host>/projects/<project>. The project key is read from the PROVENANCE_KEY environment variable.
+      --project <PROJECT>  The project address, such as https://<host>/projects/<project>. An http address is taken only for a loopback host. The project key is read from the PROVENANCE_KEY environment variable.
   -h, --help               Print help

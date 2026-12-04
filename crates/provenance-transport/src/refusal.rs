@@ -9,6 +9,7 @@ use provenance_core::protocol::failure::OperationFailure;
 use provenance_core::protocol::read_failure::UnparsableStateFile;
 use provenance_store::repository::OpenFailure;
 use provenance_store::statement_analysis::StatementViolations;
+use provenance_store::write_error::{SourceFailure, WriteFailure};
 use serde_json::{json, Value};
 use std::error::Error;
 
@@ -16,6 +17,11 @@ use std::error::Error;
 pub fn failure(error: &(dyn Error + Send + Sync + 'static)) -> Value {
     if let Some(state) = UnparsableStateFile::find(error) {
         return serde_json::to_value(state.failure()).expect("a failure is JSON");
+    }
+    if let Some(copy) = find::<SourceFailure>(error)
+        .filter(|refusal| matches!(refusal.failure, WriteFailure::RemoteGraph { .. }))
+    {
+        return serde_json::to_value(&copy.failure).expect("a failure is JSON");
     }
     if let Some(violations) = find::<StatementViolations>(error) {
         return json!({

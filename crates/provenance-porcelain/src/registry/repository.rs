@@ -101,8 +101,9 @@ const IMPORT_FIELDS: &[Field] = &[
 ];
 
 const PULL_FIELDS: &[Field] = &[Field::text("project").required().doc(
-    "The project address, such as https://<host>/projects/<project>. The project key is read \
-     from the PROVENANCE_KEY environment variable.",
+    "The project address, such as https://<host>/projects/<project>. An http address is taken \
+     only for a loopback host. The project key is read from the PROVENANCE_KEY environment \
+     variable.",
 )];
 
 const MERGE_JSONL_FIELDS: &[Field] = &[

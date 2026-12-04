@@ -4,9 +4,9 @@
 //! `.provenance/remote.json`, which names the project address and the
 //! revision of the copy. A repository with that file opens over the
 //! read-only adapter: a read runs as on a repository whose files hold its
-//! graph, and each write is refused with a text that names the hosted MCP
-//! address and the file route of the project. A repository without that
-//! file opens as before.
+//! graph, and each write is refused with `remote_graph` and a text that
+//! names the hosted MCP address and the file route of the project. A
+//! repository without that file opens as before.
 
 use crate::layout::ProvenanceLayout;
 use crate::storage::local::LocalStateStorage;
@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+mod first_copy;
 #[cfg(test)]
 mod tests;
 
@@ -66,7 +67,7 @@ impl RemoteCopy {
         self.revision.as_deref()
     }
 
-    /// The refusal of a write to the copy: `access_denied`, with a text that
+    /// The refusal of a write to the copy: `remote_graph`, with a text that
     /// names the hosted MCP address and the file route of the project.
     pub fn refusal(&self) -> anyhow::Error {
         let project = &self.project;
@@ -77,11 +78,19 @@ impl RemoteCopy {
              `provenance pull --project {project}` to update the copy."
         );
         crate::refusal::refuse!(
-            (WriteFailure::AccessDenied {
-                message: Some(message.clone())
+            (WriteFailure::RemoteGraph {
+                project: project.clone(),
+                message: message.clone(),
             }),
             "{message}"
         )
+    }
+
+    /// The revision of the state files of the repository at `root`: the
+    /// revision that a pull asks the project to compare.
+    pub fn files_revision(root: &Utf8Path) -> anyhow::Result<String> {
+        let storage = LocalStateStorage::new(ProvenanceLayout::new(root));
+        Ok(storage.read_view()?.revision().as_str().to_owned())
     }
 }
 
@@ -180,79 +189,64 @@ pub struct Installed {
 /// Writes `state` as the copy of `project` in the repository at `root`.
 ///
 /// The keys land as one whole set in the publication section, so a failed
-/// write keeps the last copy. The marker names the project before the
-/// first key of a new copy lands, and names the revision after the set
-/// lands. A repository that keeps its graph in its own files is refused,
-/// and nothing changes in it.
+/// write keeps the last copy. The checks of a first pull, the marker and
+/// the set all run in that section. The marker names the project before
+/// the first key of a new copy lands, and names the revision after the set
+/// lands. When a first pull fails, it removes the marker and the
+/// `.gitignore` that it wrote. A repository that keeps its graph in its own
+/// files is refused, and nothing changes in it.
 pub fn install(root: &Utf8Path, project: &str, state: &PulledState) -> anyhow::Result<Installed> {
     let layout = ProvenanceLayout::new(root);
-    let existing = RemoteCopy::of(&layout)?;
-    if existing.is_none() && has_state_files(&layout)? {
-        return Err(crate::refusal::refuse!(
-            (WriteFailure::invalid_field("repo")),
-            "{root} keeps its graph in its own files; a pull writes a copy only into a repository \
-             with no graph files or into an earlier copy"
-        ));
-    }
     crate::publication::with_repository_publication(&layout, |_| {
-        if existing.is_none() {
-            write_new_copy(&layout, project)?;
+        if RemoteCopy::of(&layout)?.is_some() {
+            return land(&layout, project, state);
         }
-        let storage = LocalStateStorage::new(layout.clone());
-        let current = storage.read_view()?;
-        let mut writes = WriteSet::new(Atomicity::WholeSet);
-        let mut installed = Installed {
-            written: 0,
-            removed: 0,
-        };
-        for key in current.entries().keys() {
-            if !state.entries.contains_key(key) {
-                writes = writes.delete(key.clone());
-                installed.removed += 1;
-            }
-        }
-        for (key, bytes) in &state.entries {
-            if current.get(key) != Some(bytes.as_slice()) {
-                writes = writes.put(key.clone(), bytes.clone());
-                installed.written += 1;
-            }
-        }
-        if writes.key_count() > 0 {
-            storage.publish(writes.on_base(Arc::new(current)))?;
-        }
-        write_marker(
-            &layout,
-            &RemoteCopy {
-                project: project.to_owned(),
-                revision: Some(state.revision().to_owned()),
-            },
-        )?;
-        Ok(installed)
+        first_copy::ensure_place(&layout)?;
+        let written = first_copy::begin(&layout, project)?;
+        land(&layout, project, state).inspect_err(|_| written.undo(&layout))
     })
 }
 
-/// Whether the state directory holds any file.
-fn has_state_files(layout: &ProvenanceLayout) -> anyhow::Result<bool> {
-    let state = layout.state_dir();
-    match std::fs::read_dir(&state) {
-        Ok(mut entries) => Ok(entries.next().is_some()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(crate::refusal::caused(error, format!("read {state}"))),
+/// Lands the keys of `state` that the state directory does not hold, and
+/// deletes the keys that `state` does not hold. Then the marker names the
+/// revision of `state`.
+fn land(
+    layout: &ProvenanceLayout,
+    project: &str,
+    state: &PulledState,
+) -> anyhow::Result<Installed> {
+    let storage = LocalStateStorage::new(layout.clone());
+    let current = storage.read_view()?;
+    let mut writes = WriteSet::new(Atomicity::WholeSet);
+    let mut installed = Installed {
+        written: 0,
+        removed: 0,
+    };
+    for key in current.entries().keys() {
+        if !state.entries.contains_key(key) {
+            writes = writes.delete(key.clone());
+            installed.removed += 1;
+        }
     }
-}
-
-/// The marker of a copy with no revision, and a `.gitignore` that keeps
-/// the copy out of Git.
-fn write_new_copy(layout: &ProvenanceLayout, project: &str) -> anyhow::Result<()> {
-    let ignore = layout.provenance_dir().join(".gitignore");
-    crate::storage::local::durability::write_synced_state_file(layout, &ignore, b"*\n")?;
+    for (key, bytes) in &state.entries {
+        if current.get(key) != Some(bytes.as_slice()) {
+            writes = writes.put(key.clone(), bytes.clone());
+            installed.written += 1;
+        }
+    }
+    if writes.key_count() > 0 {
+        storage
+            .publish(writes.on_base(Arc::new(current)))
+            .map_err(crate::write_error::publish_failure)?;
+    }
     write_marker(
         layout,
         &RemoteCopy {
             project: project.to_owned(),
-            revision: None,
+            revision: Some(state.revision().to_owned()),
         },
-    )
+    )?;
+    Ok(installed)
 }
 
 fn write_marker(layout: &ProvenanceLayout, copy: &RemoteCopy) -> anyhow::Result<()> {

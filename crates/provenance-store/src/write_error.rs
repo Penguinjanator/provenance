@@ -89,6 +89,13 @@ pub enum WriteFailure {
     AlreadyComplete,
     FileAccessDenied,
     FileUnavailable,
+    /// The repository holds a copy of a hosted project, so the write saved
+    /// nothing. `project` is the project address, and `message` names where
+    /// the write goes.
+    RemoteGraph {
+        project: String,
+        message: String,
+    },
     /// The write would store a row larger than the budget of its kind, or
     /// the request is larger than the operation budget, so the write saved
     /// nothing. `bytes` is the size and `limit` the budget; `record_id` names
@@ -387,6 +394,7 @@ impl WriteError {
             | WriteFailure::DiscussionIntentChanged
             | WriteFailure::StateChanged { .. }
             | WriteFailure::ClaimConflict { .. }
+            | WriteFailure::RemoteGraph { .. }
             | WriteFailure::AlreadyComplete => 409,
             _ => 400,
         }

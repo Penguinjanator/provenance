@@ -18,15 +18,24 @@ const KEY_VARIABLE: &str = "PROVENANCE_KEY";
 /// How long one read of the project state can take.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
+/// The largest answer that a pull reads, in MiB: far above the state of a
+/// large project.
+const ANSWER_MIB: u64 = 64;
+
 /// Pulls the state of the project of `input` into the repository of
 /// `context`. A failed pull keeps the last copy.
 pub fn pull(input: &PullInput, context: &BoundContext) -> anyhow::Result<PullOutput> {
     let project = project_address(&input.project)?;
     let key = project_key()?;
     let root = Utf8PathBuf::from(&context.repo);
-    let current = RemoteCopy::read(&root)?
-        .filter(|copy| copy.project() == project)
-        .and_then(|copy| copy.revision().map(str::to_owned));
+    // The revision of the files, not of the marker, so that a pull repairs
+    // a copy whose files changed.
+    let current = match RemoteCopy::read(&root)? {
+        Some(copy) if copy.project() == project && copy.revision().is_some() => {
+            Some(RemoteCopy::files_revision(&root)?)
+        }
+        _ => None,
+    };
     let mut request = ureq::AgentBuilder::new()
         .redirects(0)
         .timeout(TIMEOUT)
@@ -56,8 +65,18 @@ pub fn pull(input: &PullInput, context: &BoundContext) -> anyhow::Result<PullOut
             removed: 0,
         }),
         (200, _) => {
+            let limit = ANSWER_MIB * 1024 * 1024;
             let mut body = Vec::new();
-            response.into_reader().read_to_end(&mut body)?;
+            response
+                .into_reader()
+                .take(limit + 1)
+                .read_to_end(&mut body)?;
+            if u64::try_from(body.len()).unwrap_or(u64::MAX) > limit {
+                anyhow::bail!(
+                    "the answer of the hosted project {project} is larger than {ANSWER_MIB} MiB. \
+                     The copy is unchanged."
+                );
+            }
             let state = PulledState::from_wire(&body)?;
             let revision = state.revision().to_owned();
             let installed = install(&root, &project, &state)?;
@@ -76,14 +95,42 @@ pub fn pull(input: &PullInput, context: &BoundContext) -> anyhow::Result<PullOut
     }
 }
 
-/// The project address without a final `/`. Only an `http` or `https`
-/// address is taken.
+/// The project address without a final `/`. An `https` address is taken,
+/// and an `http` address only for a loopback host, so that the key does
+/// not cross a network in clear text. An address with a user, a password,
+/// a query or a fragment is refused.
 fn project_address(project: &str) -> anyhow::Result<String> {
     let address = project.trim_end_matches('/');
     let parsed = url::Url::parse(address)
-        .map_err(|error| anyhow::anyhow!("the project address {address} is not a URL: {error}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.cannot_be_a_base() {
-        anyhow::bail!("the project address {address} is not an http or https address");
+        .map_err(|error| anyhow::anyhow!("the project address is not a URL: {error}"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        anyhow::bail!(
+            "the project address names a user or a password; give the address without them, and \
+             the project key in {KEY_VARIABLE}"
+        );
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        anyhow::bail!(
+            "the project address {address} has a query or a fragment; give the project address \
+             only, such as https://<host>/projects/<project>"
+        );
+    }
+    let loopback = match parsed.host() {
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    let taken = match parsed.scheme() {
+        "https" => true,
+        "http" => loopback,
+        _ => false,
+    };
+    if !taken || parsed.cannot_be_a_base() {
+        anyhow::bail!(
+            "the project address {address} is not an https address; an http address is taken \
+             only for a loopback host, because http sends the project key in clear text"
+        );
     }
     Ok(address.to_owned())
 }
