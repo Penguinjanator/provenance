@@ -42,6 +42,7 @@ const HELP: &[(&str, &[&str])] = &[
     ("materialize", &["materialize"]),
     ("export", &["export"]),
     ("import", &["import"]),
+    ("pull", &["pull"]),
     ("merge_jsonl", &["merge-jsonl"]),
     ("validate", &["validate"]),
     ("schema_show", &["schema", "show"]),

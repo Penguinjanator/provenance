@@ -80,6 +80,7 @@ npx @quality-sh/provenance prime
 | `provenance prime` | Introduces Provenance domain concepts and agent actions |
 | `provenance check` | Validate the state files |
 | `provenance materialize` | Rebuild the SQLite query cache |
+| `provenance pull --project <project address>` | Copy the graph of a hosted project; reads and `check --bindings` run on the copy, and the CLI refuses writes to it |
 | `provenance <requirement> get --view children` | Show the records below a requirement |
 | `provenance <rule> trace` | Walk a Rule back to its Requirement, any producing Resolution, and its Sources |
 | `provenance api proposals --scope default --query exclude_terminal=true` | List proposals that do not have a terminal disposition |

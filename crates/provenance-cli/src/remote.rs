@@ -60,7 +60,7 @@ pub fn pull(input: &PullInput, context: &BoundContext) -> anyhow::Result<PullOut
             response.into_reader().read_to_end(&mut body)?;
             let state = PulledState::from_wire(&body)?;
             let revision = state.revision().to_owned();
-            let installed = install(&root, &project, state)?;
+            let installed = install(&root, &project, &state)?;
             Ok(PullOutput {
                 project,
                 revision,
@@ -109,8 +109,9 @@ fn project_key() -> anyhow::Result<String> {
 /// kind of the answer, and never the key or the body.
 fn refused(project: &str, status: u16, response: ureq::Response) -> anyhow::Error {
     let kind = response
-        .into_json::<serde_json::Value>()
+        .into_string()
         .ok()
+        .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
         .and_then(|body| body["error"]["kind"].as_str().map(str::to_owned))
         .filter(|kind| {
             kind.bytes()

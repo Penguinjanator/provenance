@@ -181,7 +181,7 @@ pub struct Installed {
 /// first key of a new copy lands, and names the revision after the set
 /// lands. A repository that keeps its graph in its own files is refused,
 /// and nothing changes in it.
-pub fn install(root: &Utf8Path, project: &str, state: PulledState) -> anyhow::Result<Installed> {
+pub fn install(root: &Utf8Path, project: &str, state: &PulledState) -> anyhow::Result<Installed> {
     let layout = ProvenanceLayout::new(root);
     let existing = RemoteCopy::of(&layout)?;
     if existing.is_none() && has_state_files(&layout)? {

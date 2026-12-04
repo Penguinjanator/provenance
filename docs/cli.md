@@ -220,9 +220,38 @@ repository, render a report, manage the host, or perform another product task:
 - `prime`
 - `review` and `mcp`
 - `import`, `export`, and `materialize`
+- `pull`
 - `swarm-backtrace`
 - `skills`, `schema`, and `validate`
 - `dogfood` in development builds
+
+## Copy of a hosted project
+
+`provenance pull --project https://<host>/projects/<project>` copies the graph
+of a hosted project into the repository of `--repo` (default `.`). The command
+reads the project key from the `PROVENANCE_KEY` environment variable and sends
+it as a bearer token to `GET <project address>/state`. It writes no key to a
+file, to the output or to an error text.
+
+The pull writes the state below `.provenance/state` as one set, and
+`.provenance/remote.json` with the project address and the revision of the
+copy. The first pull also writes `.provenance/.gitignore`, so Git ignores the
+copy. A second pull sends the revision of the copy in `If-None-Match`; when the
+project has not changed, the service answers `304` and the pull writes nothing.
+A failed pull keeps the last copy and exits with code 1. A key that the project
+does not hold (`401`) and a project that is not found or holds no graph (`404`)
+give a text with the status and no key. A repository whose own files hold a
+graph refuses the pull and does not change.
+
+On a copy, the reads (`get`, `trace`, `search`, `api` reads, `export`, `check`
+and `check --bindings`) answer as on the same graph in files. Each write is
+refused with `access_denied` and exit code 1: record and Discussion actions,
+`api` writes, `import`, `materialize`, `init`, and `dictionary import`. The
+text names the hosted MCP address `<project address>/mcp`, where an agent
+writes to the project, and the file route `<project address>/files`, where a
+person adds a file Source. Run `provenance pull` again to update the copy.
+
+A repository with no `.provenance/remote.json` works as before.
 
 `provenance check --format json` reports diagnostics for new Requirement and
 Rule statements and for statements that differ from Git HEAD. Add `--strict`
