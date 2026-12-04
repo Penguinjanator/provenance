@@ -82,7 +82,7 @@ fn a_second_pull_of_an_unchanged_project_writes_nothing_and_a_change_lands_whole
         Some(format!("\"{}\"", revision(&state)))
     );
 
-    let mut changed = state.clone();
+    let mut changed = state;
     let removed = changed
         .keys()
         .find(|key| key.ends_with("source.jsonl"))

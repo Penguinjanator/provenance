@@ -115,16 +115,6 @@ fn reads_and_the_bindings_check_on_a_copy_answer_as_on_the_files() {
 fn each_write_on_a_copy_is_refused_with_where_to_write_and_changes_nothing() {
     let graph = graph_in_files();
     let repo = graph.path().to_string_lossy().into_owned();
-    let export = tempfile::NamedTempFile::new().unwrap();
-    let export = export.path().to_string_lossy().into_owned();
-    let exported = provenance(
-        &repo,
-        &[
-            "export", "--repo", &repo, "--format", "json", "--output", &export,
-        ],
-        None,
-    );
-    assert!(exported.status.success(), "{}", text(&exported.stderr));
     let hosted = HostedProject::start();
     as_copy(&graph, &hosted);
     let address = hosted.address("st");
@@ -161,7 +151,7 @@ fn each_write_on_a_copy_is_refused_with_where_to_write_and_changes_nothing() {
             ],
             Some(source),
         ),
-        (&["import", "--repo", &repo, "--input", &export], None),
+        (&["import", "--repo", &repo, "--input", "export.json"], None),
         (&["materialize", "--repo", &repo], None),
         (
             &[

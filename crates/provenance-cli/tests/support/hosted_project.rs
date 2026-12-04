@@ -9,6 +9,7 @@
 
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
@@ -119,9 +120,9 @@ fn answer(mut stream: TcpStream, shared: &Mutex<Shared>) {
     let mut response =
         format!("HTTP/1.1 {status} X\r\nCache-Control: no-store\r\nConnection: close\r\n");
     for (name, value) in extra {
-        response.push_str(&format!("{name}: {value}\r\n"));
+        write!(response, "{name}: {value}\r\n").unwrap();
     }
-    response.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    write!(response, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
     stream.write_all(response.as_bytes()).unwrap();
 }
 
@@ -291,7 +292,7 @@ pub fn graph_in_files() -> tempfile::TempDir {
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(
         dir.path().join("src/lib.rs"),
-        "#[rule(\"rule_second_approver\")]\npub fn approve() {}\n",
+        "#[rule(\"rule_second_approver\")]\npub fn approve() {}\n\n#[rule(\"rule_not_in_graph\")]\npub fn other() {}\n",
     )
     .unwrap();
     dir

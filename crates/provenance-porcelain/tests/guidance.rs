@@ -18,6 +18,7 @@ const NOT_COMMANDS: [(&str, &str); 6] = [
     ("- import: ", "export file"),
     ("- validate: ", "Check one"),
     ("- dictionary import: ", "Import the"),
+    ("- report render: ", "pull request"),
 ];
 
 /// The writes of the change command of the consumer in these tests, other than the
