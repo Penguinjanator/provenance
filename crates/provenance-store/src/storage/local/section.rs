@@ -75,11 +75,32 @@ impl LocalSectionLock {
 
     /// Takes the turnstile, then the publication lock in `mode`, then
     /// releases the turnstile.
+    ///
+    /// When the turnstile file does not exist and this process cannot make
+    /// it, because it cannot write the directory of the lock files, the
+    /// entry takes only the publication lock. In such a checkout, a write
+    /// can wait behind reads that come one after another.
     #[rule("rule_read_waits_for_a_waiting_write")]
     fn through_turnstile(&self, mode: LockMode) -> anyhow::Result<LockedPublicationFile> {
-        let _turnstile = LockedPublicationFile::acquire(&self.layout.publication_turnstile_path())?;
+        let path = self.layout.publication_turnstile_path();
+        let _turnstile = match LockedPublicationFile::acquire(&path) {
+            Ok(turnstile) => Some(turnstile),
+            Err(error) if cannot_make(&error) && !path.exists() => None,
+            Err(error) => return Err(error),
+        };
         LockedPublicationFile::lock(&self.layout.publication_lock_path(), mode)
     }
+}
+
+/// Whether `error` says that this process may not write the file system:
+/// `PermissionDenied` and `ReadOnlyFilesystem` are permission failures.
+fn cannot_make(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+        matches!(
+            error.kind(),
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+        )
+    })
 }
 
 /// Completes the source edit and then the whole set that a marker names, and
