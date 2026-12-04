@@ -1,6 +1,6 @@
 //! The atomicity of a set: a per-key set lands its keys in key order up to
-//! a failure or lands no key, a whole set lands every key or none, and a set
-//! that puts and deletes one key is refused.
+//! a failure or lands no key, a whole set is never seen in part through the
+//! port, and a set that puts and deletes one key is refused.
 
 use super::{
     expected, key, publish, read, Atomicity, Harness, PublishFailure, StateView, WriteSet, A, B, C,
