@@ -54,6 +54,7 @@ impl TransactionKind {
 pub enum RemovalStep {
     List,
     Read,
+    ReadMarker,
     Transaction,
     Unpublished,
     Temporary,
@@ -75,6 +76,12 @@ where
     let context = match step {
         RemovalStep::List => format!("list {path}"),
         RemovalStep::Read => format!("read {path}"),
+        RemovalStep::ReadMarker => format!(
+            "read marker {path}: this program cannot read the content of the marker. Do not \
+             remove the marker or a transaction below .provenance/cache, because a transaction \
+             can hold the only copy of the state. Run a command with the program that wrote the \
+             marker: it completes the write and removes the marker. Then send the call again"
+        ),
         RemovalStep::Transaction => format!("remove transaction directory {path}"),
         RemovalStep::Unpublished => format!(
             "remove transaction directory {path} (no marker names this directory, thus the \
@@ -105,8 +112,9 @@ pub fn write_marker(
     write_synced_file_named(&marker, bytes, &temporary_name::builder(&prefix))
 }
 
-/// The marker of `kind`, or `None` when it does not exist. A read or a parse
-/// that fails gives the path of the marker.
+/// The marker of `kind`, or `None` when it does not exist. A read that fails
+/// gives the path of the marker. A marker that does not parse as a marker
+/// gives its path and states that the program cannot read it.
 pub fn read_marker<T: serde::de::DeserializeOwned>(
     layout: &ProvenanceLayout,
     kind: TransactionKind,
@@ -118,7 +126,7 @@ pub fn read_marker<T: serde::de::DeserializeOwned>(
     };
     serde_json::from_slice(&bytes)
         .map(Some)
-        .map_err(|error| removal_failure(RemovalStep::Read, &marker, error))
+        .map_err(|error| removal_failure(RemovalStep::ReadMarker, &marker, error))
 }
 
 fn marker_temporary_prefix(marker: &Utf8Path) -> String {

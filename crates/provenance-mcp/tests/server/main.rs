@@ -55,6 +55,8 @@ mod mcp_error_envelopes;
 mod mcp_first_steps;
 #[path = "../mcp_guidance.rs"]
 mod mcp_guidance;
+#[path = "../mcp_held_state_file.rs"]
+mod mcp_held_state_file;
 #[path = "../mcp_instruction_names.rs"]
 mod mcp_instruction_names;
 #[path = "../mcp_instructions.rs"]

@@ -84,11 +84,11 @@ pub enum Made {
 /// Where a stop landed in the publish of its write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Landing {
-    /// The transaction of the write stays and no marker is there, so the
-    /// live state did not move.
+    /// The transaction of the write stays and no marker is there, so no
+    /// live file changed.
     BeforeMarker,
-    /// The marker names the transaction of the write, and the new state is
-    /// not installed.
+    /// The marker names the transaction of the write, and the install of
+    /// the new state is not complete: the next section entry completes it.
     BeforeInstall,
     /// The new state is installed: the marker says so, or the write removed
     /// its transaction and its marker.
@@ -113,6 +113,9 @@ pub struct Landed {
     pub files: (Files, Files),
     /// A live state is there after the kill.
     pub live_state: bool,
+    /// Each key that the change list of the transaction names, read after
+    /// the kill, with its new bytes, or `None` for a delete.
+    pub changes: BTreeMap<String, Option<Vec<u8>>>,
 }
 
 /// What a stop that a case drew did.
@@ -255,6 +258,10 @@ pub fn run_stopped(
         Made::Temporary(temporary) if temporary.exists() => Landing::BeforeRename,
         Made::Temporary(_) => Landing::AfterRename,
     };
+    let changes = match &made {
+        Made::Transaction(transaction) => changes(layout, transaction),
+        Made::Temporary(_) => BTreeMap::new(),
+    };
     let landed = Landed {
         landing,
         made: match made {
@@ -263,6 +270,7 @@ pub fn run_stopped(
         before,
         files: (files_before, files(layout.state_dir().as_std_path())),
         live_state: layout.state_dir().exists(),
+        changes,
     };
     (
         Some(done(task, Err("stopped".into()), true)),
@@ -321,15 +329,41 @@ fn landing(layout: &ProvenanceLayout, transaction: &Path) -> Landing {
         transaction.file_name(),
         "the marker {marker} does not name the transaction of the stopped write"
     );
-    // The write moves the live state into its transaction before the phase
-    // `backup_created`, and installs the new state after it. So in that
-    // phase, a live state is the new state.
+    // The write installs its files in the phase `installing`, and writes the
+    // phase `published` after the last one.
     match marker["phase"].as_str() {
-        Some("prepared") => Landing::BeforeInstall,
-        Some("backup_created") if !layout.state_dir().exists() => Landing::BeforeInstall,
-        Some("backup_created" | "published") => Landing::AfterInstall,
+        Some("installing") => Landing::BeforeInstall,
+        Some("published") => Landing::AfterInstall,
         _ => panic!("the marker {marker} has no phase that the test knows"),
     }
+}
+
+/// Each key that the change list of `transaction` names, with the bytes of
+/// a put: its staged file, or the live file when the install moved it. A
+/// delete has `None`. With no change list, there is no key.
+fn changes(layout: &ProvenanceLayout, transaction: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
+    let Ok(bytes) = std::fs::read(transaction.join("changes.json")) else {
+        return BTreeMap::new();
+    };
+    let list = parse(&bytes);
+    let keys = |field: &str| -> Vec<String> {
+        list[field]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry["key"].as_str().or_else(|| entry.as_str()))
+            .map(str::to_owned)
+            .collect()
+    };
+    let puts = keys("puts").into_iter().map(|key| {
+        let staged = std::fs::read(transaction.join("staged").join(&key));
+        let bytes = staged
+            .or_else(|_| std::fs::read(layout.state_dir().join(&key).as_std_path()))
+            .expect("the bytes of a put are staged or installed");
+        (key, Some(bytes))
+    });
+    let deletes = keys("deletes").into_iter().map(|key| (key, None));
+    puts.chain(deletes).collect()
 }
 
 /// Each file below `directory` with its bytes, or none when it does not

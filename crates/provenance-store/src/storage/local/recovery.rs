@@ -1,4 +1,4 @@
-use super::durability::sync_directory;
+use super::in_place;
 use super::transactions::{
     contained_transaction, end_marked_write, read_marker, remove_leftovers, remove_unpublished,
     write_marker, TransactionKind,
@@ -6,13 +6,15 @@ use super::transactions::{
 use crate::layout::ProvenanceLayout;
 use anyhow::Context;
 use camino::{Utf8Path, Utf8PathBuf};
+use provenance_macros::rule;
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, serde::Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PublicationPhase {
-    Prepared,
-    BackupCreated,
+    /// The change list of the transaction is complete: recovery installs it.
+    Installing,
+    /// Each change is installed: recovery removes the transaction data.
     Published,
 }
 
@@ -40,7 +42,7 @@ pub fn write_publication_marker(
     )
 }
 
-/// Completes or rolls back the publication that the marker names, and then
+/// Completes the publication that the marker names, and then
 /// removes the data of each import write that stopped before its marker.
 ///
 /// The caller holds the section lock: with no lock, the removal can remove
@@ -52,25 +54,17 @@ pub(super) fn recover_pending_publication(layout: &ProvenanceLayout) -> anyhow::
     remove_leftovers(layout, TransactionKind::Import, remove_unpublished)
 }
 
-/// Puts the backup state in place when the live state is gone, and then ends
-/// the write that the marker names.
+/// Completes the install of a write that stopped after its marker, records
+/// it as published, and then ends the write that the marker names.
+#[rule("rule_stopped_write_completes_after_its_marker")]
 fn recover_marked_publication(
     layout: &ProvenanceLayout,
     marker: &PublicationMarker,
 ) -> anyhow::Result<()> {
-    let published = matches!(marker.phase, PublicationPhase::Published);
-    if !published || marker.transaction_dir.exists() {
+    if matches!(marker.phase, PublicationPhase::Installing) {
         let transaction = validated_transaction_dir(layout, &marker.transaction_dir)?;
-        let backup = transaction.join("backup-state");
-        if !layout.state_dir().exists() {
-            crate::write_error::ensure!(
-                Fault,
-                backup.exists(),
-                "publication recovery found neither live state nor backup state"
-            );
-            std::fs::rename(&backup, layout.state_dir())?;
-            sync_directory(&layout.provenance_dir())?;
-        }
+        in_place::install(layout, TransactionKind::Import, &transaction)?;
+        write_publication_marker(layout, &transaction, PublicationPhase::Published)?;
     }
     end_marked_write(layout, TransactionKind::Import, &marker.transaction_dir)
 }
