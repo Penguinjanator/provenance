@@ -243,25 +243,26 @@ impl Drop for Modes {
     }
 }
 
-/// The first object at the key `stamp` in `value`, depth first.
-fn find_stamp(value: &serde_json::Value) -> Option<&serde_json::Value> {
+/// The first value at `key` in `value`, depth first.
+fn find<'v>(value: &'v serde_json::Value, key: &str) -> Option<&'v serde_json::Value> {
     match value {
         serde_json::Value::Object(fields) => fields
-            .get("stamp")
-            .filter(|stamp| stamp.is_object())
-            .or_else(|| fields.values().find_map(find_stamp)),
-        serde_json::Value::Array(items) => items.iter().find_map(find_stamp),
+            .get(key)
+            .or_else(|| fields.values().find_map(|field| find(field, key))),
+        serde_json::Value::Array(items) => items.iter().find_map(|item| find(item, key)),
         _ => None,
     }
 }
 
-/// The policy word and the freshness error of the stamp of a read answer.
+/// The policy word of the stamp and the freshness error of a read answer.
 fn stamp_of(body: &str) -> (String, Option<String>) {
     let answer: serde_json::Value = serde_json::from_str(body).unwrap();
-    let stamp = find_stamp(&answer).unwrap_or_else(|| panic!("no stamp: {body}"));
+    let stamp = find(&answer, "stamp").unwrap_or_else(|| panic!("no stamp: {body}"));
     (
         stamp["policy"].as_str().unwrap_or_default().to_owned(),
-        stamp["freshness_error"].as_str().map(str::to_owned),
+        find(&answer, "freshness_error")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
     )
 }
 
