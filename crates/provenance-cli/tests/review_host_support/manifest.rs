@@ -31,12 +31,15 @@ pub fn save_in_two_steps(path: &Path, text: &str) {
 
 /// A manifest that a test writes in two parts. The first half of the text replaces the
 /// manifest, and the complete file replaces it when other processes have opened it a given
-/// number of times. A reader that opened the first part reads it to the end, so each counted
+/// number of times, or when [`HalfWritten::complete_after_next_read`] puts it in place. A reader that opened the first part reads it to the end, so each counted
 /// read catches the write half done.
 #[cfg(target_os = "linux")]
 pub struct HalfWritten {
     complete: std::sync::mpsc::Receiver<()>,
     opens: std::sync::Arc<std::sync::Mutex<Opens>>,
+    writer: Option<std::thread::JoinHandle<()>>,
+    manifest: PathBuf,
+    prepared: PathBuf,
     _watcher: notify::RecommendedWatcher,
 }
 
@@ -68,6 +71,7 @@ impl HalfWritten {
             done: false,
         }));
         let seen = counts.clone();
+        let (written, ready) = (manifest.clone(), prepared.clone());
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 let Ok(event) = event else { return };
@@ -97,21 +101,19 @@ impl HalfWritten {
         Self {
             complete,
             opens: counts,
+            writer: None,
+            manifest: written,
+            prepared: ready,
             _watcher: watcher,
         }
     }
 
     /// Replaces the manifest with the first half of `text`, and replaces it again with the
-    /// same half each 50 ms, as a writer that is still at work. So a reader that waits for the
-    /// file to stop changing waits until the complete file is in place. Returns when the host
-    /// has opened the first part. The complete file comes 300 ms after the next open,
-    /// so that a reader that starts after this call reads the first part, and reads it again.
-    /// Linux merges two open events that come one after the other, so the test does not count
-    /// the opens of the reader.
+    /// same half each 50 ms, as a writer that is still at work, until
+    /// [`HalfWritten::complete_after_next_read`]. So a reader that waits for the file to stop
+    /// changing waits until the complete file is in place. Returns when the host has opened
+    /// the first part.
     pub fn in_progress(path: &Path, text: &str) -> Self {
-        const AFTER_READ: Duration = Duration::from_millis(300);
-        let root = path.parent().unwrap().parent().unwrap().parent().unwrap();
-        let prepared = root.join("manifest.complete");
         let mut write = Self::start(path, text, usize::MAX);
         let limit = std::time::Instant::now() + super::waits::LIMIT;
         while write.opens.lock().unwrap().seen == 0 {
@@ -122,36 +124,38 @@ impl HalfWritten {
             std::thread::sleep(Duration::from_millis(10));
         }
         let counts = write.opens.clone();
-        let base = counts.lock().unwrap().seen;
-        let (send, complete) = std::sync::mpsc::channel();
         let (manifest, half) = (path.to_path_buf(), text[..text.len() / 2].to_owned());
-        std::thread::spawn(move || {
-            let mut read_at = None;
-            loop {
-                std::thread::sleep(Duration::from_millis(50));
-                let (seen, done) = {
-                    let opens = counts.lock().unwrap();
-                    (opens.seen, opens.done)
-                };
-                if done {
-                    break;
-                }
-                if seen > base {
-                    let at = *read_at.get_or_insert_with(std::time::Instant::now);
-                    if at.elapsed() >= AFTER_READ {
-                        // This thread is the only writer of the file, so no replacement
-                        // of the first part comes after the complete file.
-                        std::fs::rename(&prepared, &manifest).unwrap();
-                        counts.lock().unwrap().done = true;
-                        let _ = send.send(());
-                        break;
-                    }
-                }
-                super::replace_file(&manifest, &half);
+        write.writer = Some(std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(50));
+            if counts.lock().unwrap().done {
+                break;
             }
-        });
-        write.complete = complete;
+            super::replace_file(&manifest, &half);
+        }));
         write
+    }
+
+    /// Calls `start_reader`, waits for the next open of the first part, lets the writer of
+    /// [`HalfWritten::in_progress`] continue for 300 ms more, and then stops it and puts the
+    /// complete file in place. Returns the time after the complete file is in place.
+    pub fn complete_after_next_read(mut self, start_reader: impl FnOnce()) -> std::time::Instant {
+        const AFTER_READ: Duration = Duration::from_millis(300);
+        let base = self.opens.lock().unwrap().seen;
+        start_reader();
+        let limit = std::time::Instant::now() + super::waits::LIMIT;
+        while self.opens.lock().unwrap().seen == base {
+            assert!(
+                std::time::Instant::now() < limit,
+                "no read of the first part came"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(AFTER_READ);
+        self.opens.lock().unwrap().done = true;
+        // After the join no replacement of the first part comes after the complete file.
+        self.writer.take().unwrap().join().unwrap();
+        std::fs::rename(&self.prepared, &self.manifest).unwrap();
+        std::time::Instant::now()
     }
 
     /// Waits until the complete file replaced the first part.

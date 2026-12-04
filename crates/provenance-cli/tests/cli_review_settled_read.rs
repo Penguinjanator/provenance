@@ -163,14 +163,21 @@ fn a_codex_delivery_read_that_catches_a_write_half_done_gives_no_fault() {
     let path = manifest::path(repo.path());
     let text = std::fs::read_to_string(&path).unwrap();
 
-    // The host reads the first part one time when it sees the change of the file, and then
-    // waits for the file to stop changing: the write is still at work. Only then does the
-    // delivery start. It reads the first part, and at once again, because the first read
-    // fails; then it waits for the file to stop changing, and reads the complete file.
+    // The host reads the first part when it sees the change of the file, and then waits
+    // for the file to stop changing: the write is still at work. Then the delivery starts.
+    // It reads the first part, the read fails, and it waits for the file to stop changing.
+    // The writer stops 300 ms after that read, and puts the complete file in place.
     let write = HalfWritten::in_progress(&path, &text);
-    hold.release();
-    write.wait();
+    let calls = hold.calls();
+    let complete = write.complete_after_next_read(|| hold.release());
+    let delivered = hold.next_call(calls);
 
+    // A delivery that read only the complete file queues at once after it. A delivery that
+    // read the first part waits for 500 ms with no file event after the complete file, and
+    // not for its limit of 5 s.
+    let waited = delivered.duration_since(complete);
+    assert!(waited >= Duration::from_millis(450), "{waited:?}");
+    assert!(waited < Duration::from_secs(4), "{waited:?}");
     let queued = codex.wait_for(&thread, 3);
     let (_, frame) = parts(&queued[2]);
     assert_ne!(frame["type"], "read-error", "{frame}");

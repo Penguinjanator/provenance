@@ -314,27 +314,25 @@ fn a_file_install_that_puts_the_target_back_ends_the_write_with_no_change() {
 #[verifies("rule_recovery_stays_in_cache", examples)]
 #[verifies("rule_shared_entry_recovers_under_the_exclusive_lock", examples)]
 fn a_file_and_a_link_in_the_source_edit_transactions_stay_and_the_section_opens() {
-    let temp = fixture();
-    let root_path = canonical_root(&temp);
-    let root = root_path.as_path();
-    let layout = ProvenanceLayout::new(root);
-    let outside = root.join("outside");
-    std::fs::create_dir(&outside).unwrap();
-    std::fs::write(outside.join("sentinel"), "keep").unwrap();
-    let transactions = layout.source_edit_transactions_dir();
-    std::fs::create_dir_all(&transactions).unwrap();
-    std::fs::write(transactions.join("file"), "keep").unwrap();
-    std::os::unix::fs::symlink(&outside, transactions.join("link")).unwrap();
-
     for entry in Entry::BOTH {
-        entry.run(&layout, || Ok(())).unwrap();
-    }
+        let temp = fixture();
+        let root_path = canonical_root(&temp);
+        let root = root_path.as_path();
+        let layout = ProvenanceLayout::new(root);
+        let outside = root.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("sentinel"), "keep").unwrap();
+        let transactions = layout.source_edit_transactions_dir();
+        std::fs::create_dir_all(&transactions).unwrap();
+        std::fs::write(transactions.join("file"), "keep").unwrap();
+        std::os::unix::fs::symlink(&outside, transactions.join("link")).unwrap();
 
-    assert_eq!(names(&transactions), ["file", "link"]);
-    assert_eq!(
-        std::fs::read_to_string(outside.join("sentinel")).unwrap(),
-        "keep"
-    );
+        entry.run(&layout, || Ok(())).unwrap();
+
+        assert_eq!(names(&transactions), ["file", "link"], "{entry:?}");
+        let sentinel = std::fs::read_to_string(outside.join("sentinel")).unwrap();
+        assert_eq!(sentinel, "keep", "{entry:?}");
+    }
 }
 
 /// The probe after the `FileInstalled` marker takes the write permission from

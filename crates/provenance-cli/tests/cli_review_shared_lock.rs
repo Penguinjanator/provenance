@@ -279,7 +279,7 @@ fn rule_read(host: &Host) -> (u16, String, Option<String>) {
 #[cfg(unix)]
 #[test]
 #[verifies("rule_current_projection_answers_under_the_shared_lock", examples)]
-fn a_current_catch_up_read_of_a_checkout_that_cannot_be_written_answers_catch_up() {
+fn a_current_catch_up_read_answers_when_the_cache_directory_cannot_be_written() {
     let repo = repository_with_rule("catch_up");
     let host = start(repo.path());
     assert_eq!(rule_read(&host).1, "catch_up");
