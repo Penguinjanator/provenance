@@ -24,19 +24,8 @@ pub fn choose_canonical_active_thread(threads: &[Thread]) -> Option<&Thread> {
         })
 }
 
-/// Archives every active thread of a record apart from the canonical one.
-///
-/// A record can carry several active threads. When a write picks the canonical
-/// one, the same write archives every other active thread of that record, so
-/// the record converges to one active thread. Threads that are resolved or
-/// archived keep the status they have, and threads belonging to other records
-/// are left alone.
-///
-/// Posting reconciles rather than refuses: nothing sweeps the whole shard. A
-/// record that somehow gained active siblings is repaired the next time anyone
-/// posts to it, and a record nobody posts to keeps them. Whole-scope import is
-/// stricter and rejects active siblings rather than choosing on the importer's
-/// behalf.
+/// When an operation adds a Message to a record, the operation changes to "archived" each
+/// active Thread of that record that is not the canonical Thread.
 #[rule("rule_thread_siblings_archived")]
 pub fn archive_non_canonical_siblings(
     threads: &mut [Thread],

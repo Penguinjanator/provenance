@@ -41,6 +41,7 @@ fn closed_containers_refuse_reply_and_reopening_without_reactivation() {
 }
 
 #[test]
+#[provenance_macros::verifies("rule_thread_siblings_archived", examples)]
 fn reply_reconciles_siblings_but_cannot_move_a_losing_discussion() {
     let (temp, store) = fixture();
     let a = start(&store, "a");
@@ -73,6 +74,17 @@ fn reply_reconciles_siblings_but_cannot_move_a_losing_discussion() {
         .is_err());
     let b = start(&store, "new_root");
     assert_eq!(b.thread_id.as_str(), "older");
+    assert_eq!(
+        store
+            .list_threads(&scope())
+            .unwrap()
+            .iter()
+            .find(|t| t.id == a.thread_id)
+            .unwrap()
+            .status,
+        ThreadStatus::Archived,
+        "a new Discussion did not archive the Thread that lost"
+    );
     let messages = store.list_messages(&scope()).unwrap();
     assert_eq!(
         messages
@@ -129,6 +141,7 @@ fn direct_message_append_cannot_bypass_enrolled_membership() {
 }
 
 #[test]
+#[provenance_macros::verifies("rule_thread_siblings_archived", examples)]
 fn resolving_a_discussion_leaves_all_container_statuses_unchanged() {
     let (temp, store) = fixture();
     let a = start(&store, "a");
