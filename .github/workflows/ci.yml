@@ -485,7 +485,15 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Fetch crates through Socket Firewall
         run: sfw cargo fetch --locked
-      - run: cargo clippy --workspace --all-targets --all-features --timings -- -D warnings
+      # Two calls check the same set as --all-targets (--lib --bins --tests
+      # --examples, then --benches) with the same packages and features.
+      # The generated HTTP client has two checks of about 10 GB each: its
+      # library, and its library as a bench target. In one call Cargo runs
+      # the two at the same time, and the 16 GB runner stops with exit code
+      # 143. The second call finds the library check done and runs the
+      # bench check alone.
+      - run: cargo clippy --workspace --lib --bins --tests --examples --all-features --timings -- -D warnings
+      - run: cargo clippy --workspace --benches --all-features --timings -- -D warnings
       - name: Save Cargo timing reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

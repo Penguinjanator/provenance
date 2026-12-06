@@ -151,7 +151,9 @@ jobs:
         run: sfw cargo fetch --locked
       - run: sfw npm ci --prefix tools/operation-codegen
       - run: node tools/operation-codegen/ensure-generated.mjs
-      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      # The CI Clippy job gives the reason for the two calls.
+      - run: cargo clippy --workspace --lib --bins --tests --examples --all-features -- -D warnings
+      - run: cargo clippy --workspace --benches --all-features -- -D warnings
 
   test:
     name: Test
