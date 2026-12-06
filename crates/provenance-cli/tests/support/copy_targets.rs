@@ -22,128 +22,20 @@ impl CopyTargets {
     pub fn new() -> Self {
         let dir = graph_in_files();
         let repo = dir.path().to_string_lossy().into_owned();
-        let run = |args: &[&str], stdin: Option<&str>| {
-            let output = provenance(&repo, args, stdin);
-            assert!(
-                output.status.success(),
-                "{args:?}: {}",
-                text(&output.stderr)
-            );
-            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap_or_default()
-        };
-        run(
-            &[
-                "init",
-                "--path",
-                &repo,
-                "--disposition-actor-id",
-                "reviewer",
-            ],
-            None,
-        );
-        for (id, title) in [
-            ("topic_records", "Approval records"),
-            ("topic_claimed", "Approval limits"),
-        ] {
-            run(
-                &[
-                    id,
-                    "create",
-                    "--type",
-                    "topic",
-                    "--repo",
-                    &repo,
-                    "--title",
-                    title,
-                    "--requirement-id",
-                    "req_second_approver",
-                ],
-                None,
-            );
-        }
-        run(
-            &[
-                "topic_claimed",
-                "claim",
-                "--repo",
-                &repo,
-                "--actor",
-                "agent",
-            ],
-            None,
-        );
-        run(
-            &[
-                "question_limit",
-                "create",
-                "--type",
-                "question",
-                "--repo",
-                &repo,
-                "--question",
-                "Which limit applies?",
-                "--topic-id",
-                "topic_records",
-                "--resolution-method",
-                "ask",
-            ],
-            None,
-        );
-        let review = run(
-            &[
-                "rule_second_approver",
-                "get",
-                "--view",
-                "review",
-                "--repo",
-                &repo,
-                "--format",
-                "json",
-            ],
-            None,
-        );
-        let proposal = review["review"]["decision"]["pending"]["proposal_id"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{review}"));
-        run(
-            &[
-                "api",
-                &format!("rules/rule_second_approver/submissions/{proposal}/withdraw"),
-                "--method",
-                "post",
-                "--input",
-                "-",
-                "--repo",
-                &repo,
-            ],
-            Some(
-                r#"{"actor":{"identity_type":"human","id":"reviewer"},"declared_by":null,"reason":null}"#,
-            ),
-        );
-        let started = run(
-            &[
-                "req_second_approver",
-                "discuss",
-                "--repo",
-                &repo,
-                "--body",
-                "A concern.",
-                "--format",
-                "json",
-            ],
-            None,
-        );
-        let discussion = started["receipt"]["discussion_id"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{started}"))
-            .to_owned();
+        add_topics_and_question(&repo);
+        withdraw_review(&repo);
+        let discussion = discuss(&repo);
 
         let state = files_below(&dir.path().join(".provenance/state"));
         let hosted = HostedProject::start();
         hosted.project("st", KEY, Some(state.clone()));
         let address = hosted.address("st");
         std::fs::remove_dir_all(dir.path().join(".provenance")).unwrap();
-        run(&["pull", "--project", &address, "--repo", &repo], None);
+        run(
+            &repo,
+            &["pull", "--project", &address, "--repo", &repo],
+            None,
+        );
         assert_eq!(files_below(&dir.path().join(".provenance/state")), state);
         std::fs::write(
             dir.path().join("Cargo.toml"),
@@ -158,6 +50,131 @@ impl CopyTargets {
             run: swarm_run(),
         }
     }
+}
+
+/// Runs the CLI in `repo` and asserts success; the JSON of its output, or
+/// `null` for a text output.
+fn run(repo: &str, args: &[&str], stdin: Option<&str>) -> serde_json::Value {
+    let output = provenance(repo, args, stdin);
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        text(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap_or_default()
+}
+
+/// Lets `reviewer` decide a review, and adds the Topics and the Question.
+fn add_topics_and_question(repo: &str) {
+    run(
+        repo,
+        &["init", "--path", repo, "--disposition-actor-id", "reviewer"],
+        None,
+    );
+    for (id, title) in [
+        ("topic_records", "Approval records"),
+        ("topic_claimed", "Approval limits"),
+    ] {
+        run(
+            repo,
+            &[
+                id,
+                "create",
+                "--type",
+                "topic",
+                "--repo",
+                repo,
+                "--title",
+                title,
+                "--requirement-id",
+                "req_second_approver",
+            ],
+            None,
+        );
+    }
+    run(
+        repo,
+        &["topic_claimed", "claim", "--repo", repo, "--actor", "agent"],
+        None,
+    );
+    run(
+        repo,
+        &[
+            "question_limit",
+            "create",
+            "--type",
+            "question",
+            "--repo",
+            repo,
+            "--question",
+            "Which limit applies?",
+            "--topic-id",
+            "topic_records",
+            "--resolution-method",
+            "ask",
+        ],
+        None,
+    );
+}
+
+/// Withdraws the pending review of `rule_second_approver`, so that a submit
+/// of it is a write.
+fn withdraw_review(repo: &str) {
+    let review = run(
+        repo,
+        &[
+            "rule_second_approver",
+            "get",
+            "--view",
+            "review",
+            "--repo",
+            repo,
+            "--format",
+            "json",
+        ],
+        None,
+    );
+    let proposal = review["review"]["decision"]["pending"]["proposal_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{review}"));
+    run(
+        repo,
+        &[
+            "api",
+            &format!("rules/rule_second_approver/submissions/{proposal}/withdraw"),
+            "--method",
+            "post",
+            "--input",
+            "-",
+            "--repo",
+            repo,
+        ],
+        Some(
+            r#"{"actor":{"identity_type":"human","id":"reviewer"},"declared_by":null,"reason":null}"#,
+        ),
+    );
+}
+
+/// Starts a Discussion under `req_second_approver`; its id.
+fn discuss(repo: &str) -> String {
+    let started = run(
+        repo,
+        &[
+            "req_second_approver",
+            "discuss",
+            "--repo",
+            repo,
+            "--body",
+            "A concern.",
+            "--format",
+            "json",
+        ],
+        None,
+    );
+    started["receipt"]["discussion_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{started}"))
+        .to_owned()
 }
 
 fn swarm_run() -> tempfile::TempDir {

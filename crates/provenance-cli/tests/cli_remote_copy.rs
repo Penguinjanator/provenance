@@ -220,7 +220,7 @@ fn writes(targets: &CopyTargets) -> Vec<(Vec<String>, Option<&'static str>)> {
         ".",
     ];
     writes.push((init.map(str::to_owned).to_vec(), None));
-    writes.push((vec!["cargo-init".to_owned()], None));
+    writes.push((vec!["__cargo-init".to_owned()], None));
     writes
 }
 
@@ -253,10 +253,11 @@ fn a_write_on_a_copy_gives_the_kind_remote_graph_to_a_json_caller() {
     let targets = CopyTargets::new();
     let address = &targets.address;
 
-    // `init` has no JSON output.
+    // `init` and `__cargo-init`, which `cargo provenance init` runs, have no
+    // JSON output.
     for (mut args, stdin) in writes(&targets)
         .into_iter()
-        .filter(|(args, _)| args[0] != "init")
+        .filter(|(args, _)| !["init", "__cargo-init"].contains(&args[0].as_str()))
     {
         args.extend(["--format".to_owned(), "json".to_owned()]);
         let output = provenance(
