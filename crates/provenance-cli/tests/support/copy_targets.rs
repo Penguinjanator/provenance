@@ -1,6 +1,7 @@
 //! A copy of a hosted project whose graph holds a target for each write.
 
 use super::hosted_project::{files_below, graph_in_files, provenance, text, HostedProject, KEY};
+use tempfile::TempDir;
 
 /// A copy in the directory of `graph_in_files`, made by `provenance pull`.
 ///
@@ -8,7 +9,7 @@ use super::hosted_project::{files_below, graph_in_files, provenance, text, Hoste
 /// `topic_records`, the Topic `topic_claimed` that the actor `agent` holds,
 /// one Discussion under `req_second_approver`, and the Rule
 /// `rule_second_approver` with no pending review. The directory is also a
-/// Cargo package, for `cargo-init`.
+/// Cargo package, for `__cargo-init`.
 pub struct CopyTargets {
     pub dir: tempfile::TempDir,
     pub repo: String,
@@ -26,17 +27,7 @@ impl CopyTargets {
         withdraw_review(&repo);
         let discussion = discuss(&repo);
 
-        let state = files_below(&dir.path().join(".provenance/state"));
-        let hosted = HostedProject::start();
-        hosted.project("st", KEY, Some(state.clone()));
-        let address = hosted.address("st");
-        std::fs::remove_dir_all(dir.path().join(".provenance")).unwrap();
-        run(
-            &repo,
-            &["pull", "--project", &address, "--repo", &repo],
-            None,
-        );
-        assert_eq!(files_below(&dir.path().join(".provenance/state")), state);
+        let address = as_copy(&dir, &HostedProject::start());
         std::fs::write(
             dir.path().join("Cargo.toml"),
             "[package]\nname = \"copy\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
@@ -50,6 +41,45 @@ impl CopyTargets {
             run: swarm_run(),
         }
     }
+
+    /// The etag of `req_second_approver`, for a write that names it.
+    pub fn etag(&self) -> String {
+        let record = run(
+            &self.repo,
+            &[
+                "req_second_approver",
+                "get",
+                "--repo",
+                &self.repo,
+                "--format",
+                "json",
+            ],
+            None,
+        );
+        record["edit"]["etag"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{record}"))
+            .to_owned()
+    }
+}
+
+/// Makes the graph in the files of `graph` a copy in the same directory, so
+/// that each path stays the same: `hosted` holds the state as the project
+/// `st`, the graph files go, and `provenance pull` writes the copy. The
+/// address of the project.
+pub fn as_copy(graph: &TempDir, hosted: &HostedProject) -> String {
+    let repo = graph.path().to_string_lossy().into_owned();
+    let state = files_below(&graph.path().join(".provenance/state"));
+    hosted.project("st", KEY, Some(state.clone()));
+    let address = hosted.address("st");
+    std::fs::remove_dir_all(graph.path().join(".provenance")).unwrap();
+    run(
+        &repo,
+        &["pull", "--project", &address, "--repo", &repo],
+        None,
+    );
+    assert_eq!(files_below(&graph.path().join(".provenance/state")), state);
+    address
 }
 
 /// Runs the CLI in `repo` and asserts success; the JSON of its output, or

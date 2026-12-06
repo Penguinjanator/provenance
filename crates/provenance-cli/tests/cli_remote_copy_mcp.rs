@@ -2,7 +2,7 @@
 
 use crate::cli_mcp_record_actions::Server;
 use crate::support::copy_targets::CopyTargets;
-use crate::support::hosted_project::{files_outside_cache, provenance};
+use crate::support::hosted_project::files_outside_cache;
 use provenance_macros::verifies;
 use serde_json::{json, Value};
 
@@ -10,21 +10,7 @@ use serde_json::{json, Value};
 /// `targets`: each action of the `change` tool, and the `api` tool with a
 /// write method.
 fn writes(targets: &CopyTargets) -> Vec<(&'static str, Value)> {
-    let repo = targets.repo.as_str();
-    let read = provenance(
-        repo,
-        &[
-            "req_second_approver",
-            "get",
-            "--repo",
-            repo,
-            "--format",
-            "json",
-        ],
-        None,
-    );
-    let record: Value = serde_json::from_slice(&read.stdout).unwrap();
-    let etag = record["edit"]["etag"].as_str().unwrap();
+    let etag = targets.etag();
     let run = targets.run.path().to_string_lossy();
     let change = [
         json!({"action":"create","target":"req_new","type":"requirement",
@@ -53,6 +39,12 @@ fn writes(targets: &CopyTargets) -> Vec<(&'static str, Value)> {
         "api",
         json!({"path":"sources","method":"post","input":{"id":"source_catalog",
             "name":"Catalog source","source_type":"document","supersedes":[]}}),
+    ));
+    writes.push((
+        "api",
+        json!({"path":"requirements/req_second_approver","method":"patch",
+            "header":{"If-Match":etag},
+            "input":{"actor":"agent","statement":"The system keeps all records."}}),
     ));
     writes
 }

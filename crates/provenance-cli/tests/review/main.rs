@@ -8,6 +8,8 @@
 #[path = "../support"]
 mod support {
     #[allow(dead_code)]
+    pub mod copy_targets;
+    #[allow(dead_code)]
     pub mod hosted_project;
     pub mod record_review;
     pub mod review_paths;

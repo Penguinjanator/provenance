@@ -1,9 +1,9 @@
 //! Reads and writes on a copy of a hosted project that `provenance pull`
 //! wrote.
 //!
-use crate::support::copy_targets::CopyTargets;
+use crate::support::copy_targets::{as_copy, CopyTargets};
 use crate::support::hosted_project::{
-    files_below, files_outside_cache, graph_in_files, provenance, text, HostedProject, KEY,
+    files_outside_cache, graph_in_files, provenance, text, HostedProject,
 };
 use provenance_macros::verifies;
 
@@ -86,22 +86,6 @@ fn answers(repo: &str) -> Vec<(Option<i32>, String, String)> {
         .collect()
 }
 
-/// The graph of `graph_in_files` as a copy in the same directory, so that
-/// each path in an answer is the same. The stand-in holds the state.
-fn as_copy(graph: &tempfile::TempDir, hosted: &HostedProject) {
-    let repo = graph.path().to_string_lossy().into_owned();
-    let state = files_below(&graph.path().join(".provenance/state"));
-    hosted.project("st", KEY, Some(state.clone()));
-    std::fs::remove_dir_all(graph.path().join(".provenance")).unwrap();
-    let output = provenance(
-        &repo,
-        &["pull", "--project", &hosted.address("st"), "--repo", &repo],
-        None,
-    );
-    assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(files_below(&graph.path().join(".provenance/state")), state);
-}
-
 /// No Rule binds this test: no Rule states the reads on a copy.
 #[test]
 fn reads_and_the_bindings_check_on_a_copy_answer_as_on_the_files() {
@@ -133,24 +117,12 @@ fn reads_and_the_bindings_check_on_a_copy_answer_as_on_the_files() {
 /// `pull` writes the copy, and `merge-jsonl` is a file tool for git.
 fn writes(targets: &CopyTargets) -> Vec<(Vec<String>, Option<&'static str>)> {
     let repo = targets.repo.as_str();
-    let read = provenance(
-        repo,
-        &[
-            "req_second_approver",
-            "get",
-            "--repo",
-            repo,
-            "--format",
-            "json",
-        ],
-        None,
-    );
-    let record: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
-    let etag = record["edit"]["etag"].as_str().unwrap();
+    let etag = targets.etag();
+    let if_match = format!("If-Match: {etag}");
     let run = targets.run.path().to_string_lossy();
     let source = r#"{"id":"source_catalog","name":"Catalog source","source_type":"document","supersedes":[]}"#;
     let submission = r#"{"actor":"agent","title":"Review","summary":"Review the record.","source_ids":[],"evidence_references":[],"builds_on":[]}"#;
-    let on_repo: [(&[&str], Option<&str>); 13] = [
+    let on_repo: [(&[&str], Option<&str>); 14] = [
         (
             &["source_new", "create", "--type", "source", "--name", "New"],
             None,
@@ -160,7 +132,7 @@ fn writes(targets: &CopyTargets) -> Vec<(Vec<String>, Option<&'static str>)> {
                 "req_second_approver",
                 "update",
                 "--if-match",
-                etag,
+                &etag,
                 "--statement",
                 "The system keeps all records.",
             ],
@@ -196,6 +168,19 @@ fn writes(targets: &CopyTargets) -> Vec<(Vec<String>, Option<&'static str>)> {
         (
             &["api", "sources", "--method", "post", "--input", "-"],
             Some(source),
+        ),
+        (
+            &[
+                "api",
+                "requirements/req_second_approver",
+                "--method",
+                "patch",
+                "--header",
+                &if_match,
+                "--input",
+                "-",
+            ],
+            Some(r#"{"actor":"agent","statement":"The system keeps all records."}"#),
         ),
         (&["import", "--input", "export.json"], None),
         (&["materialize"], None),
