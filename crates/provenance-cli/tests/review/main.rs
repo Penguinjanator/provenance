@@ -7,6 +7,10 @@
 
 #[path = "../support"]
 mod support {
+    #[allow(dead_code)]
+    pub mod copy_targets;
+    #[allow(dead_code)]
+    pub mod hosted_project;
     pub mod record_review;
     pub mod review_paths;
     pub mod state_files;
@@ -15,6 +19,8 @@ mod support {
 mod cli_agent_review_paths;
 #[path = "../cli_decision_refusal_guidance.rs"]
 mod cli_decision_refusal_guidance;
+#[path = "../cli_remote_copy_review.rs"]
+mod cli_remote_copy_review;
 #[path = "../cli_review_accepted_citation.rs"]
 mod cli_review_accepted_citation;
 #[path = "../cli_review_decision_identity.rs"]

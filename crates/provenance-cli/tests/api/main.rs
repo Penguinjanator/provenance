@@ -7,6 +7,7 @@
 
 #[path = "../support"]
 mod support {
+    pub mod copy_targets;
     #[allow(dead_code)]
     pub mod hosted_project;
     pub mod record_review;

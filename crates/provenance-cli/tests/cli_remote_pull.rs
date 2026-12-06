@@ -21,6 +21,7 @@ pub fn pull(repo: &str, address: &str) -> std::process::Output {
 
 #[test]
 #[verifies("rule_pull_holds_no_key", examples)]
+#[verifies("rule_pull_writes_one_set", examples)]
 fn a_pull_writes_the_state_of_the_project_as_the_copy() {
     let graph = graph_in_files();
     let state = files_below(&graph.path().join(".provenance/state"));
@@ -51,9 +52,8 @@ fn a_pull_writes_the_state_of_the_project_as_the_copy() {
         .all(|bytes| !text(bytes).contains(KEY)));
 }
 
-/// No Rule binds this test: it pins the read that names the revision of the
-/// copy, which no Rule states.
 #[test]
+#[verifies("rule_pull_writes_one_set", examples)]
 fn a_second_pull_of_an_unchanged_project_writes_nothing_and_a_change_replaces_the_copy() {
     let graph = graph_in_files();
     let state = files_below(&graph.path().join(".provenance/state"));
@@ -202,9 +202,8 @@ fn a_repository_with_graph_files_refuses_a_pull_and_keeps_its_writes() {
     assert!(created.status.success(), "{}", text(&created.stderr));
 }
 
-/// No Rule binds this test: the owner of the graph decides the Rule of a
-/// pull that does not complete.
 #[test]
+#[verifies("rule_pull_writes_one_set", examples)]
 fn a_pull_that_the_copy_cannot_take_keeps_the_last_copy() {
     let graph = graph_in_files();
     let state = files_below(&graph.path().join(".provenance/state"));

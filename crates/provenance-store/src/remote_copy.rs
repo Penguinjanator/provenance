@@ -15,6 +15,7 @@ use crate::storage::{Atomicity, Revision, StateKey, StateStorage, WriteSet};
 use crate::write_error::WriteFailure;
 use base64::Engine as _;
 use camino::{Utf8Path, Utf8PathBuf};
+use provenance_macros::rule;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -98,9 +99,21 @@ fn marker_path(layout: &ProvenanceLayout) -> Utf8PathBuf {
     layout.provenance_dir().join(MARKER)
 }
 
+/// The refusal of each write to the repository of `layout` when it holds a
+/// copy: `remote_graph`, with the project address. Each write path of a
+/// command and of the MCP server takes this refusal, through the storage of
+/// `storage_of` or through `refuse_writes`. `merge-jsonl` is a file tool for
+/// git: it writes the file that git names and does not read the marker.
+#[rule("rule_copy_refuses_each_write")]
+fn write_refusal(
+    layout: &ProvenanceLayout,
+) -> anyhow::Result<Option<impl Fn() -> anyhow::Error + Send + Sync + 'static>> {
+    Ok(RemoteCopy::of(layout)?.map(|copy| move || copy.refusal()))
+}
+
 /// Refuses a write to the repository of `layout` when it holds a copy.
 pub fn refuse_writes(layout: &ProvenanceLayout) -> anyhow::Result<()> {
-    RemoteCopy::of(layout)?.map_or(Ok(()), |copy| Err(copy.refusal()))
+    write_refusal(layout)?.map_or(Ok(()), |refusal| Err(refusal()))
 }
 
 /// The storage of the repository of `layout`, and whether it is the local
@@ -109,12 +122,9 @@ pub(crate) fn storage_of(
     layout: &ProvenanceLayout,
 ) -> anyhow::Result<(Arc<dyn StateStorage>, bool)> {
     let local = Arc::new(LocalStateStorage::new(layout.clone()));
-    Ok(match RemoteCopy::of(layout)? {
+    Ok(match write_refusal(layout)? {
         None => (local, true),
-        Some(copy) => (
-            Arc::new(ReadOnlyStorage::new(local, move || copy.refusal())),
-            false,
-        ),
+        Some(refusal) => (Arc::new(ReadOnlyStorage::new(local, refusal)), false),
     })
 }
 
@@ -197,6 +207,7 @@ pub struct Installed {
 /// marker write after it fails, the marker keeps no revision: the copy
 /// refuses writes, and the next pull completes it. A repository that keeps
 /// its graph in its own files is refused, and nothing changes in it.
+#[rule("rule_pull_writes_one_set")]
 pub fn install(root: &Utf8Path, project: &str, state: &PulledState) -> anyhow::Result<Installed> {
     let layout = ProvenanceLayout::new(root);
     crate::publication::with_repository_publication(&layout, |_| {
