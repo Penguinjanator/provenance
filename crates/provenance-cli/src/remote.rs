@@ -26,8 +26,10 @@ const ANSWER_MIB: u64 = 64;
 /// Pulls the state of the project of `input` into the repository of
 /// `context`, and puts the project key only in the `Authorization` header of
 /// the request: the output, the error texts and the files of the pull do not
-/// hold it.
+/// hold it. The request goes only to an address that `project_address`
+/// takes and follows no redirect, so the key goes to that address only.
 #[rule("rule_pull_holds_no_key")]
+#[rule("rule_pull_key_only_to_secure_address")]
 pub fn pull(input: &PullInput, context: &BoundContext) -> anyhow::Result<PullOutput> {
     let project = project_address(&input.project)?;
     let key = project_key()?;
@@ -109,9 +111,7 @@ fn checked_state(project: &str, response: ureq::Response) -> anyhow::Result<Pull
 /// The project address that a pull sends the key to: an `https` address, or
 /// an `http` address only for a loopback host, so that the key does not
 /// cross a network in clear text. An address with a user, a password, a
-/// query or a fragment is refused. The request follows no redirect, so the
-/// key goes to this address only.
-#[rule("rule_pull_key_only_to_secure_address")]
+/// query or a fragment is refused.
 #[rule("rule_pull_refuses_address_with_extra_parts")]
 fn project_address(project: &str) -> anyhow::Result<String> {
     let address = project.trim_end_matches('/');

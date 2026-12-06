@@ -1,11 +1,8 @@
 //! The state wire documents that a pull takes and refuses.
-//!
-//! A test with no Rule binding states its reason.
 
 use super::PulledState;
 use crate::storage::{Revision, StateKey};
 use base64::Engine as _;
-use provenance_macros::verifies;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -51,8 +48,9 @@ fn the_contract_read_is_taken_with_its_revision() {
     assert_eq!(state.entries[&thread], b"\xff\xfe raw");
 }
 
+/// No Rule binds this test: it pins the check of the wire document; the
+/// command tests show that a refused answer writes no file.
 #[test]
-#[verifies("rule_pull_refuses_bad_answer", examples)]
 fn a_revision_that_is_not_the_digest_of_the_entries_is_refused() {
     let other = revision(&[("manifest.json", b"{}")]);
     let body = json!({"revision": other, "entries": {"manifest.json": encoded(MANIFEST)}});

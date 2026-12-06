@@ -1,7 +1,5 @@
 //! The answers and the repositories that `provenance pull` refuses, and the
 //! directory that a refused first pull leaves.
-//!
-//! A test with no Rule binding states its reason.
 
 use crate::cli_remote_pull::{empty_repository, pull};
 use crate::support::hosted_project::{
@@ -36,6 +34,10 @@ fn an_address_that_can_give_the_key_away_is_refused_before_a_request() {
             local.replace("http://", "http://user:secret@"),
             "the project address names a user or a password",
         ),
+        (
+            local.replace("http://", "http://:secret@"),
+            "the project address names a user or a password",
+        ),
         (format!("{local}?view=all"), "has a query or a fragment"),
         (format!("{local}#top"), "has a query or a fragment"),
         (
@@ -57,6 +59,7 @@ fn an_address_that_can_give_the_key_away_is_refused_before_a_request() {
         let output = pull(&repo, &address);
         refused_with_no_file(&output, said, dir.path());
         assert!(!text(&output.stderr).contains("secret"));
+        assert!(!text(&output.stdout).contains("secret"));
     }
     assert!(hosted.seen().is_empty(), "{:?}", hosted.seen());
 }

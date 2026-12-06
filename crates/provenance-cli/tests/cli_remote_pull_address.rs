@@ -1,7 +1,5 @@
 //! The project addresses that `provenance pull` takes, the project that an
 //! address names, and an answer that sends the pull to another origin.
-//!
-//! A test with no Rule binding states its reason.
 
 use crate::cli_remote_pull::{empty_repository, pull};
 use crate::cli_remote_pull_refusals::refused_with_no_file;

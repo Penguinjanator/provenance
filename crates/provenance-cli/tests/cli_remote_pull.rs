@@ -1,6 +1,4 @@
 //! `provenance pull` against a stand-in of the hosted project service.
-//!
-//! A test with no Rule binding states its reason.
 
 use crate::support::hosted_project::{
     files_below, graph_files, graph_in_files, provenance, revision, text, HostedProject, KEY,
@@ -48,6 +46,9 @@ fn a_pull_writes_the_state_of_the_project_as_the_copy() {
     let stdout = text(&output.stdout);
     assert!(stdout.contains(&revision(&state)), "{stdout}");
     assert!(!stdout.contains(KEY) && !text(&output.stderr).contains(KEY));
+    assert!(files_below(dir.path())
+        .values()
+        .all(|bytes| !text(bytes).contains(KEY)));
 }
 
 /// No Rule binds this test: it pins the read that names the revision of the
@@ -133,11 +134,13 @@ fn a_refused_key_and_an_unknown_project_fail_with_no_key_in_the_text_and_keep_th
         assert!(stderr.contains(expected), "{stderr}");
         assert!(stderr.contains("The copy is unchanged."), "{stderr}");
         assert!(!stderr.contains(KEY) && !stderr.contains(REVOKED), "{stderr}");
-        assert!(!text(&output.stdout).contains(KEY));
+        let stdout = text(&output.stdout);
+        assert!(!stdout.contains(KEY) && !stdout.contains(REVOKED), "{stdout}");
     }
     assert_eq!(graph_files(dir.path()), copy);
-    let stored = files_below(&dir.path().join(".provenance"));
-    assert!(stored.values().all(|bytes| !text(bytes).contains(KEY)));
+    assert!(files_below(dir.path())
+        .values()
+        .all(|bytes| !text(bytes).contains(KEY) && !text(bytes).contains(REVOKED)));
 }
 
 /// No Rule binds this test: it pins the refusal of a pull with no key, which
