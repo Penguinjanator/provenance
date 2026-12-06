@@ -99,9 +99,8 @@ fn an_answer_larger_than_the_limit_is_refused_before_a_write() {
     refused_with_no_file(&output, "is larger than 64 MiB", dir.path());
 }
 
-/// No Rule binds this test: the owner of the graph decides the Rule of a
-/// pull that does not complete.
 #[test]
+#[verifies("rule_pull_writes_one_set", examples)]
 fn a_first_pull_that_fails_leaves_the_directory_as_it_was() {
     let graph = graph_in_files();
     let mut state = files_below(&graph.path().join(".provenance/state"));
@@ -228,11 +227,9 @@ fn a_first_pull_into_a_repository_that_tracks_state_files_is_refused() {
 /// `ulimit -f` is not the same on each platform: the bash of macOS counts
 /// 1024-byte blocks. Windows has no file size limit, so the test is Unix
 /// only.
-///
-/// No Rule binds this test: the owner of the graph decides the Rule of a
-/// pull that does not complete.
 #[cfg(unix)]
 #[test]
+#[verifies("rule_pull_writes_one_set", examples)]
 fn a_first_pull_whose_revision_write_fails_leaves_a_copy_that_refuses_writes() {
     use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
     use std::os::unix::process::CommandExt;

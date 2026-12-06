@@ -1,13 +1,11 @@
 //! Reads and writes on a copy of a hosted project that `provenance pull`
 //! wrote.
 //!
-//! No Rule binds these tests: the owner of the graph decides the Rule of a
-//! write to a copy, and no Rule states the reads on a copy. The tests pin
-//! the behaviour of the copy.
-
+use crate::support::copy_targets::CopyTargets;
 use crate::support::hosted_project::{
     files_below, files_outside_cache, graph_in_files, provenance, text, HostedProject, KEY,
 };
+use provenance_macros::verifies;
 
 /// The reads whose output on the copy is the output on the files.
 fn reads(repo: &str) -> Vec<Vec<String>> {
@@ -104,6 +102,7 @@ fn as_copy(graph: &tempfile::TempDir, hosted: &HostedProject) {
     assert_eq!(files_below(&graph.path().join(".provenance/state")), state);
 }
 
+/// No Rule binds this test: no Rule states the reads on a copy.
 #[test]
 fn reads_and_the_bindings_check_on_a_copy_answer_as_on_the_files() {
     let graph = graph_in_files();
@@ -128,75 +127,113 @@ fn reads_and_the_bindings_check_on_a_copy_answer_as_on_the_files() {
     }
 }
 
-#[test]
-fn each_write_on_a_copy_is_refused_with_where_to_write_and_changes_nothing() {
-    let graph = graph_in_files();
-    let repo = graph.path().to_string_lossy().into_owned();
-    let hosted = HostedProject::start();
-    as_copy(&graph, &hosted);
-    let address = hosted.address("st");
-    let before = files_outside_cache(graph.path());
+/// Each write command of the CLI with its standard input, on the copy of
+/// `targets`: each record action, `api` with a write method, each
+/// repository command that writes the graph and `swarm-backtrace land`.
+/// `pull` writes the copy, and `merge-jsonl` is a file tool for git.
+fn writes(targets: &CopyTargets) -> Vec<(Vec<String>, Option<&'static str>)> {
+    let repo = targets.repo.as_str();
+    let read = provenance(
+        repo,
+        &[
+            "req_second_approver",
+            "get",
+            "--repo",
+            repo,
+            "--format",
+            "json",
+        ],
+        None,
+    );
+    let record: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    let etag = record["edit"]["etag"].as_str().unwrap();
+    let run = targets.run.path().to_string_lossy();
     let source = r#"{"id":"source_catalog","name":"Catalog source","source_type":"document","supersedes":[]}"#;
-    let writes: [(&[&str], Option<&str>); 7] = [
+    let submission = r#"{"actor":"agent","title":"Review","summary":"Review the record.","source_ids":[],"evidence_references":[],"builds_on":[]}"#;
+    let on_repo: [(&[&str], Option<&str>); 13] = [
         (
-            &[
-                "source_new",
-                "create",
-                "--type",
-                "source",
-                "--repo",
-                &repo,
-                "--name",
-                "New",
-            ],
+            &["source_new", "create", "--type", "source", "--name", "New"],
             None,
         ),
         (
             &[
                 "req_second_approver",
-                "discuss",
-                "--repo",
-                &repo,
-                "--body",
-                "hello",
+                "update",
+                "--if-match",
+                etag,
+                "--statement",
+                "The system keeps all records.",
             ],
             None,
         ),
         (
             &[
-                "api", "sources", "--method", "post", "--input", "-", "--repo", &repo,
+                "question_limit",
+                "answer",
+                "--answer",
+                "The delegated authority limit.",
             ],
+            None,
+        ),
+        (&["topic_records", "claim", "--actor", "agent"], None),
+        (&["topic_claimed", "release", "--actor", "agent"], None),
+        (
+            &["rule_second_approver", "submit", "--stdin"],
+            Some(submission),
+        ),
+        (&["req_second_approver", "discuss", "--body", "hello"], None),
+        (
+            &[
+                &targets.discussion,
+                "reply",
+                "--body",
+                "A reply.",
+                "--expected-version",
+                "1",
+            ],
+            None,
+        ),
+        (
+            &["api", "sources", "--method", "post", "--input", "-"],
             Some(source),
         ),
-        (&["import", "--repo", &repo, "--input", "export.json"], None),
-        (&["materialize", "--repo", &repo], None),
-        (
-            &[
-                "init",
-                "--path",
-                &repo,
-                "--scope",
-                "default",
-                "--path-prefix",
-                ".",
-            ],
-            None,
-        ),
-        (
-            &[
-                "dictionary",
-                "import",
-                "--repo",
-                &repo,
-                "--pdf",
-                "missing.pdf",
-            ],
-            None,
-        ),
+        (&["import", "--input", "export.json"], None),
+        (&["materialize"], None),
+        (&["dictionary", "import", "--pdf", "missing.pdf"], None),
+        (&["swarm-backtrace", "land", "--run-dir", &run], None),
     ];
+    let mut writes: Vec<(Vec<String>, Option<&'static str>)> = on_repo
+        .iter()
+        .map(|(args, stdin)| {
+            let mut args: Vec<String> = args.iter().map(|word| (*word).to_owned()).collect();
+            args.extend(["--repo".to_owned(), repo.to_owned()]);
+            (args, *stdin)
+        })
+        .collect();
+    let init = [
+        "init",
+        "--path",
+        repo,
+        "--scope",
+        "default",
+        "--path-prefix",
+        ".",
+    ];
+    writes.push((init.map(str::to_owned).to_vec(), None));
+    writes.push((vec!["cargo-init".to_owned()], None));
+    writes
+}
 
-    for (args, stdin) in writes {
-        let output = provenance(&repo, args, stdin);
+#[test]
+#[verifies("rule_copy_refuses_each_write", examples)]
+fn each_write_on_a_copy_is_refused_with_where_to_write_and_changes_nothing() {
+    let targets = CopyTargets::new();
+    let address = &targets.address;
+    let before = files_outside_cache(targets.dir.path());
+
+    for (args, stdin) in writes(&targets) {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let output = provenance(&targets.repo, &args, stdin);
         let said = format!("{}{}", text(&output.stdout), text(&output.stderr));
         assert_eq!(output.status.code(), Some(1), "{args:?}: {said}");
         for named in [
@@ -206,44 +243,27 @@ fn each_write_on_a_copy_is_refused_with_where_to_write_and_changes_nothing() {
         ] {
             assert!(said.contains(&named), "{args:?}: {said}");
         }
-        assert_eq!(files_outside_cache(graph.path()), before, "{args:?}");
+        assert_eq!(files_outside_cache(targets.dir.path()), before, "{args:?}");
     }
 }
 
 #[test]
+#[verifies("rule_copy_refuses_each_write", examples)]
 fn a_write_on_a_copy_gives_the_kind_remote_graph_to_a_json_caller() {
-    let graph = graph_in_files();
-    let repo = graph.path().to_string_lossy().into_owned();
-    let hosted = HostedProject::start();
-    as_copy(&graph, &hosted);
-    let address = hosted.address("st");
-    let writes: [&[&str]; 4] = [
-        &[
-            "source_new",
-            "create",
-            "--type",
-            "source",
-            "--repo",
-            &repo,
-            "--name",
-            "New",
-        ],
-        &["import", "--repo", &repo, "--input", "export.json"],
-        &["materialize", "--repo", &repo],
-        &[
-            "dictionary",
-            "import",
-            "--repo",
-            &repo,
-            "--pdf",
-            "missing.pdf",
-        ],
-    ];
+    let targets = CopyTargets::new();
+    let address = &targets.address;
 
-    for args in writes {
-        let mut args = args.to_vec();
-        args.extend(["--format", "json"]);
-        let output = provenance(&repo, &args, None);
+    // `init` has no JSON output.
+    for (mut args, stdin) in writes(&targets)
+        .into_iter()
+        .filter(|(args, _)| args[0] != "init")
+    {
+        args.extend(["--format".to_owned(), "json".to_owned()]);
+        let output = provenance(
+            &targets.repo,
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+            stdin,
+        );
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         let stderr = text(&output.stderr);
         let refusal: serde_json::Value = serde_json::from_str(stderr.trim())
