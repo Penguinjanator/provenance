@@ -1,8 +1,8 @@
 //! A write through `provenance mcp` on a copy of a hosted project.
 //!
-//! No Rule binds this test: the Rules of a hosted graph are proposed to the
-//! owner of the graph, who writes them first. The test pins that the
-//! storage of a copy refuses a write that no command check names.
+//! No Rule binds this test: the owner of the graph decides the Rule of a
+//! write to a copy. The test pins that the storage of a copy refuses a
+//! write that no command check names.
 
 use crate::cli_mcp_record_actions::Server;
 use crate::support::hosted_project::{

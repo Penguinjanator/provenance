@@ -1,9 +1,9 @@
 //! Reads and writes on a copy of a hosted project that `provenance pull`
 //! wrote.
 //!
-//! No Rule binds these tests: the Rules of a hosted graph are proposed to
-//! the owner of the graph, who writes them first. The tests pin the
-//! behaviour of the copy.
+//! No Rule binds these tests: the owner of the graph decides the Rule of a
+//! write to a copy, and no Rule states the reads on a copy. The tests pin
+//! the behaviour of the copy.
 
 use crate::support::hosted_project::{
     files_below, files_outside_cache, graph_in_files, provenance, text, HostedProject, KEY,

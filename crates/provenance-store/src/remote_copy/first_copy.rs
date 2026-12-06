@@ -4,6 +4,7 @@ use super::{marker_path, write_marker, RemoteCopy};
 use crate::layout::ProvenanceLayout;
 use crate::write_error::WriteFailure;
 use camino::Utf8PathBuf;
+use provenance_macros::rule;
 
 /// The `.gitignore` of a copy: Git ignores each file below `.provenance`
 /// that it does not track.
@@ -29,9 +30,11 @@ fn ignore_path(layout: &ProvenanceLayout) -> Utf8PathBuf {
     layout.provenance_dir().join(".gitignore")
 }
 
-/// Refuses a first pull into a repository whose state directory holds a
-/// file, whose `.provenance/.gitignore` holds other lines than `*`, or
-/// whose state files Git tracks. Nothing changes in a refused repository.
+/// Refuses a first pull into a repository with graph files of its own: its
+/// state directory holds a file, or Git tracks its state files. A
+/// `.provenance/.gitignore` with other lines than `*` is refused too.
+/// Nothing changes in a refused repository.
+#[rule("rule_first_pull_refused_with_own_graph_files")]
 pub(super) fn ensure_place(layout: &ProvenanceLayout) -> anyhow::Result<()> {
     let root = layout.root();
     if holds_a_file(&layout.state_dir())? {

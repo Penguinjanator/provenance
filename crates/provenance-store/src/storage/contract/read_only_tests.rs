@@ -2,7 +2,8 @@
 //! adapter, and its refusal of each write set.
 //!
 //! No Rule binds these tests: they are an implementation aid for the
-//! read-only adapter, whose Rule the owner of the graph writes.
+//! read-only adapter over a memory adapter with a made-up refusal. The
+//! tests of the commands on a copy are the evidence of the refusal of a copy.
 
 use super::*;
 use crate::storage::memory::MemoryStateStorage;

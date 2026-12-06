@@ -1,13 +1,12 @@
 //! The project addresses that `provenance pull` takes, the project that an
 //! address names, and an answer that sends the pull to another origin.
 //!
-//! No Rule binds these tests: the Rules of a hosted graph are proposed to
-//! the owner of the graph, who writes them first. The tests pin the
-//! behaviour of the pull.
+//! A test with no Rule binding states its reason.
 
 use crate::cli_remote_pull::{empty_repository, pull};
 use crate::cli_remote_pull_refusals::refused_with_no_file;
 use crate::support::hosted_project::{files_below, graph_in_files, text, HostedProject, Seen, KEY};
+use provenance_macros::verifies;
 use std::collections::BTreeMap;
 
 fn state() -> BTreeMap<String, Vec<u8>> {
@@ -26,6 +25,7 @@ fn marker_project(dir: &std::path::Path) -> serde_json::Value {
 }
 
 #[test]
+#[verifies("rule_pull_key_only_to_secure_address", examples)]
 fn an_answer_that_sends_the_pull_to_another_origin_is_refused_and_the_key_stays() {
     let other = HostedProject::start();
     other.project("st", KEY, Some(state()));
@@ -45,6 +45,7 @@ fn an_answer_that_sends_the_pull_to_another_origin_is_refused_and_the_key_stays(
 }
 
 #[test]
+#[verifies("rule_pull_key_only_to_secure_address", examples)]
 fn an_http_address_of_the_ipv6_loopback_is_taken() {
     let state = state();
     let hosted = HostedProject::start_on("[::1]:0");
@@ -59,6 +60,8 @@ fn an_http_address_of_the_ipv6_loopback_is_taken() {
     assert_eq!(files_below(&dir.path().join(".provenance/state")), state);
 }
 
+/// No Rule binds this test: it pins the project that an address names, which
+/// no Rule states.
 #[test]
 fn a_scheme_in_upper_case_is_taken_and_the_copy_names_it_in_lower_case() {
     let state = state();
@@ -74,6 +77,8 @@ fn a_scheme_in_upper_case_is_taken_and_the_copy_names_it_in_lower_case() {
     assert_eq!(marker_project(dir.path()), address.as_str());
 }
 
+/// No Rule binds this test: it pins the project that an address names, which
+/// no Rule states.
 #[test]
 fn a_second_pull_with_the_scheme_and_the_host_in_another_case_is_of_the_same_copy() {
     let hosted = HostedProject::start();
