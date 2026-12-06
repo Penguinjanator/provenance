@@ -1,12 +1,9 @@
 //! `provenance pull` against a stand-in of the hosted project service.
-//!
-//! No Rule binds these tests: the Rules of a hosted graph are proposed to
-//! the owner of the graph, who writes them first. The tests pin the
-//! behaviour of the pull.
 
 use crate::support::hosted_project::{
     files_below, graph_files, graph_in_files, provenance, revision, text, HostedProject, KEY,
 };
+use provenance_macros::verifies;
 use std::collections::BTreeMap;
 
 /// The made-up key of a project that the stand-in does not hold.
@@ -23,6 +20,7 @@ pub fn pull(repo: &str, address: &str) -> std::process::Output {
 }
 
 #[test]
+#[verifies("rule_pull_holds_no_key", examples)]
 fn a_pull_writes_the_state_of_the_project_as_the_copy() {
     let graph = graph_in_files();
     let state = files_below(&graph.path().join(".provenance/state"));
@@ -48,8 +46,13 @@ fn a_pull_writes_the_state_of_the_project_as_the_copy() {
     let stdout = text(&output.stdout);
     assert!(stdout.contains(&revision(&state)), "{stdout}");
     assert!(!stdout.contains(KEY) && !text(&output.stderr).contains(KEY));
+    assert!(files_below(dir.path())
+        .values()
+        .all(|bytes| !text(bytes).contains(KEY)));
 }
 
+/// No Rule binds this test: it pins the read that names the revision of the
+/// copy, which no Rule states.
 #[test]
 fn a_second_pull_of_an_unchanged_project_writes_nothing_and_a_change_replaces_the_copy() {
     let graph = graph_in_files();
@@ -103,6 +106,7 @@ fn a_second_pull_of_an_unchanged_project_writes_nothing_and_a_change_replaces_th
 }
 
 #[test]
+#[verifies("rule_pull_holds_no_key", examples)]
 fn a_refused_key_and_an_unknown_project_fail_with_no_key_in_the_text_and_keep_the_copy() {
     let graph = graph_in_files();
     let state = files_below(&graph.path().join(".provenance/state"));
@@ -130,13 +134,17 @@ fn a_refused_key_and_an_unknown_project_fail_with_no_key_in_the_text_and_keep_th
         assert!(stderr.contains(expected), "{stderr}");
         assert!(stderr.contains("The copy is unchanged."), "{stderr}");
         assert!(!stderr.contains(KEY) && !stderr.contains(REVOKED), "{stderr}");
-        assert!(!text(&output.stdout).contains(KEY));
+        let stdout = text(&output.stdout);
+        assert!(!stdout.contains(KEY) && !stdout.contains(REVOKED), "{stdout}");
     }
     assert_eq!(graph_files(dir.path()), copy);
-    let stored = files_below(&dir.path().join(".provenance"));
-    assert!(stored.values().all(|bytes| !text(bytes).contains(KEY)));
+    assert!(files_below(dir.path())
+        .values()
+        .all(|bytes| !text(bytes).contains(KEY) && !text(bytes).contains(REVOKED)));
 }
 
+/// No Rule binds this test: it pins the refusal of a pull with no key, which
+/// no Rule states.
 #[test]
 fn a_pull_with_no_key_is_refused_before_a_request() {
     let hosted = HostedProject::start();
@@ -156,6 +164,7 @@ fn a_pull_with_no_key_is_refused_before_a_request() {
 }
 
 #[test]
+#[verifies("rule_first_pull_refused_with_own_graph_files", examples)]
 fn a_repository_with_graph_files_refuses_a_pull_and_keeps_its_writes() {
     let graph = graph_in_files();
     let repo = graph.path().to_string_lossy().into_owned();
@@ -193,6 +202,8 @@ fn a_repository_with_graph_files_refuses_a_pull_and_keeps_its_writes() {
     assert!(created.status.success(), "{}", text(&created.stderr));
 }
 
+/// No Rule binds this test: the owner of the graph decides the Rule of a
+/// pull that does not complete.
 #[test]
 fn a_pull_that_the_copy_cannot_take_keeps_the_last_copy() {
     let graph = graph_in_files();
@@ -214,6 +225,8 @@ fn a_pull_that_the_copy_cannot_take_keeps_the_last_copy() {
     assert_eq!(graph_files(dir.path()), copy);
 }
 
+/// No Rule binds this test: it pins the repair of a copy whose files changed,
+/// which no Rule states.
 #[test]
 fn a_pull_repairs_a_copy_whose_files_are_not_its_revision() {
     let graph = graph_in_files();
@@ -250,6 +263,8 @@ fn a_pull_repairs_a_copy_whose_files_are_not_its_revision() {
 /// not UTF-8, and its sources shard has CRLF line ends.
 const CONTRACT_READ: &str = r#"{"revision":"sha256:1de84b9c3e4fde2ed80c5d395ce2779f7dcb3bf0d6180120f1e2d265365b8cf4","entries":{"manifest.json":"eyJzY29wZXMiOltdfQ==","scopes/default/rules/rule.jsonl":"","scopes/default/sources/source.jsonl":"eyJpZCI6ImEifQ0KeyJpZCI6ImIifQ==","scopes/default/threads/2026-10.jsonl":"//4gcmF3"}}"#;
 
+/// No Rule binds this test: it pins the state wire contract with
+/// provenance-web, which no Rule states.
 #[test]
 fn a_pull_of_the_contract_read_copies_each_byte() {
     let expected: BTreeMap<String, Vec<u8>> = [

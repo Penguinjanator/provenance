@@ -1,8 +1,4 @@
 //! The state wire documents that a pull takes and refuses.
-//!
-//! No Rule binds these tests: the Rules of a hosted graph are proposed to
-//! the owner of the graph, who writes them first. The tests pin the checks
-//! of an answer.
 
 use super::PulledState;
 use crate::storage::{Revision, StateKey};
@@ -31,6 +27,8 @@ fn refusal(body: &Value) -> String {
     format!("{error:#}")
 }
 
+/// No Rule binds this test: it pins the state wire contract with
+/// provenance-web, which no Rule states.
 #[test]
 fn the_contract_read_is_taken_with_its_revision() {
     let body = json!({
@@ -50,6 +48,8 @@ fn the_contract_read_is_taken_with_its_revision() {
     assert_eq!(state.entries[&thread], b"\xff\xfe raw");
 }
 
+/// No Rule binds this test: it pins the check of the wire document; the
+/// command tests show that a refused answer writes no file.
 #[test]
 fn a_revision_that_is_not_the_digest_of_the_entries_is_refused() {
     let other = revision(&[("manifest.json", b"{}")]);
@@ -66,6 +66,8 @@ fn a_revision_that_is_not_the_digest_of_the_entries_is_refused() {
     );
 }
 
+/// No Rule binds this test: it pins a check of the wire document, which no
+/// Rule states.
 #[test]
 fn bytes_that_are_not_base64_are_refused() {
     let body = json!({
@@ -81,6 +83,8 @@ fn bytes_that_are_not_base64_are_refused() {
     );
 }
 
+/// No Rule binds this test: it pins a check of the wire document, which no
+/// Rule states.
 #[test]
 fn a_key_that_leaves_the_state_directory_is_refused() {
     for key in ["../x", "/x", "scopes//x", "a\\b"] {
@@ -95,6 +99,8 @@ fn a_key_that_leaves_the_state_directory_is_refused() {
     }
 }
 
+/// No Rule binds this test: it pins a check of the wire document, which no
+/// Rule states.
 #[test]
 fn a_state_with_no_manifest_is_refused() {
     let entries: [(&str, &[u8]); 1] = [("scopes/default/notes.jsonl", b"{}\n")];

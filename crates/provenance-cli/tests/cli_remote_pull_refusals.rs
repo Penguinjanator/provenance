@@ -1,15 +1,12 @@
 //! The answers and the repositories that `provenance pull` refuses, and the
 //! directory that a refused first pull leaves.
-//!
-//! No Rule binds these tests: the Rules of a hosted graph are proposed to
-//! the owner of the graph, who writes them first. The tests pin the
-//! behaviour of the pull.
 
 use crate::cli_remote_pull::{empty_repository, pull};
 use crate::support::hosted_project::{
     directories_outside_cache, files_below, files_outside_cache, graph_in_files, provenance,
     revision, text, HostedProject, KEY,
 };
+use provenance_macros::verifies;
 use std::collections::BTreeMap;
 
 /// A pull that exits 1 with `said` in its error text, and that wrote no
@@ -23,6 +20,8 @@ pub fn refused_with_no_file(output: &std::process::Output, said: &str, dir: &std
 }
 
 #[test]
+#[verifies("rule_pull_key_only_to_secure_address", examples)]
+#[verifies("rule_pull_refuses_address_with_extra_parts", examples)]
 fn an_address_that_can_give_the_key_away_is_refused_before_a_request() {
     let hosted = HostedProject::start();
     let local = hosted.address("st");
@@ -33,6 +32,10 @@ fn an_address_that_can_give_the_key_away_is_refused_before_a_request() {
         ),
         (
             local.replace("http://", "http://user:secret@"),
+            "the project address names a user or a password",
+        ),
+        (
+            local.replace("http://", "http://:secret@"),
             "the project address names a user or a password",
         ),
         (format!("{local}?view=all"), "has a query or a fragment"),
@@ -56,11 +59,13 @@ fn an_address_that_can_give_the_key_away_is_refused_before_a_request() {
         let output = pull(&repo, &address);
         refused_with_no_file(&output, said, dir.path());
         assert!(!text(&output.stderr).contains("secret"));
+        assert!(!text(&output.stdout).contains("secret"));
     }
     assert!(hosted.seen().is_empty(), "{:?}", hosted.seen());
 }
 
 #[test]
+#[verifies("rule_pull_refuses_bad_answer", examples)]
 fn an_answer_that_is_not_the_state_of_its_revision_is_refused_before_a_write() {
     let mut state = BTreeMap::new();
     state.insert("manifest.json".to_owned(), b"{\"scopes\":[]}".to_vec());
@@ -83,6 +88,7 @@ fn an_answer_that_is_not_the_state_of_its_revision_is_refused_before_a_write() {
 }
 
 #[test]
+#[verifies("rule_pull_refuses_bad_answer", examples)]
 fn an_answer_larger_than_the_limit_is_refused_before_a_write() {
     let hosted = HostedProject::start();
     hosted.body("st", KEY, vec![b' '; 64 * 1024 * 1024 + 1]);
@@ -93,6 +99,8 @@ fn an_answer_larger_than_the_limit_is_refused_before_a_write() {
     refused_with_no_file(&output, "is larger than 64 MiB", dir.path());
 }
 
+/// No Rule binds this test: the owner of the graph decides the Rule of a
+/// pull that does not complete.
 #[test]
 fn a_first_pull_that_fails_leaves_the_directory_as_it_was() {
     let graph = graph_in_files();
@@ -123,6 +131,8 @@ fn a_first_pull_that_fails_leaves_the_directory_as_it_was() {
     assert!(init.status.success(), "{}", text(&init.stderr));
 }
 
+/// No Rule binds this test: a `.gitignore` is not a graph file, and no Rule
+/// states this refusal.
 #[test]
 fn a_first_pull_keeps_a_gitignore_of_other_content_and_is_refused() {
     let graph = graph_in_files();
@@ -173,6 +183,7 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 }
 
 #[test]
+#[verifies("rule_first_pull_refused_with_own_graph_files", examples)]
 fn a_first_pull_into_a_repository_that_tracks_state_files_is_refused() {
     let graph = graph_in_files();
     let state = files_below(&graph.path().join(".provenance/state"));
@@ -217,6 +228,9 @@ fn a_first_pull_into_a_repository_that_tracks_state_files_is_refused() {
 /// `ulimit -f` is not the same on each platform: the bash of macOS counts
 /// 1024-byte blocks. Windows has no file size limit, so the test is Unix
 /// only.
+///
+/// No Rule binds this test: the owner of the graph decides the Rule of a
+/// pull that does not complete.
 #[cfg(unix)]
 #[test]
 fn a_first_pull_whose_revision_write_fails_leaves_a_copy_that_refuses_writes() {

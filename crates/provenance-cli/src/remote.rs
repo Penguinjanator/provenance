@@ -7,6 +7,7 @@
 
 use crate::registry_cli::BoundContext;
 use camino::Utf8PathBuf;
+use provenance_macros::rule;
 use provenance_porcelain::pull::{PullInput, PullOutput};
 use provenance_transport::repository::remote_copy::{install, PulledState, RemoteCopy};
 use std::io::Read as _;
@@ -23,7 +24,12 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 const ANSWER_MIB: u64 = 64;
 
 /// Pulls the state of the project of `input` into the repository of
-/// `context`. A failed pull keeps the last copy.
+/// `context`, and puts the project key only in the `Authorization` header of
+/// the request: the output, the error texts and the files of the pull do not
+/// hold it. The request goes only to an address that `project_address`
+/// takes and follows no redirect, so the key goes to that address only.
+#[rule("rule_pull_holds_no_key")]
+#[rule("rule_pull_key_only_to_secure_address")]
 pub fn pull(input: &PullInput, context: &BoundContext) -> anyhow::Result<PullOutput> {
     let project = project_address(&input.project)?;
     let key = project_key()?;
@@ -65,19 +71,7 @@ pub fn pull(input: &PullInput, context: &BoundContext) -> anyhow::Result<PullOut
             removed: 0,
         }),
         (200, _) => {
-            let limit = ANSWER_MIB * 1024 * 1024;
-            let mut body = Vec::new();
-            response
-                .into_reader()
-                .take(limit + 1)
-                .read_to_end(&mut body)?;
-            if u64::try_from(body.len()).unwrap_or(u64::MAX) > limit {
-                anyhow::bail!(
-                    "the answer of the hosted project {project} is larger than {ANSWER_MIB} MiB. \
-                     The copy is unchanged."
-                );
-            }
-            let state = PulledState::from_wire(&body)?;
+            let state = checked_state(&project, response)?;
             let revision = state.revision().to_owned();
             let installed = install(&root, &project, &state)?;
             Ok(PullOutput {
@@ -95,11 +89,30 @@ pub fn pull(input: &PullInput, context: &BoundContext) -> anyhow::Result<PullOut
     }
 }
 
-/// The project address as the URL parser writes it, without a final `/`:
-/// a scheme or a host in upper case names the same project as in lower
-/// case. An `https` address is taken, and an `http` address only for a
-/// loopback host, so that the key does not cross a network in clear text.
-/// An address with a user, a password, a query or a fragment is refused.
+/// The state of an answer, refused before a write when the answer is
+/// larger than the limit or its revision is not the digest of its entries.
+#[rule("rule_pull_refuses_bad_answer")]
+fn checked_state(project: &str, response: ureq::Response) -> anyhow::Result<PulledState> {
+    let limit = ANSWER_MIB * 1024 * 1024;
+    let mut body = Vec::new();
+    response
+        .into_reader()
+        .take(limit + 1)
+        .read_to_end(&mut body)?;
+    if u64::try_from(body.len()).unwrap_or(u64::MAX) > limit {
+        anyhow::bail!(
+            "the answer of the hosted project {project} is larger than {ANSWER_MIB} MiB. The \
+             copy is unchanged."
+        );
+    }
+    PulledState::from_wire(&body)
+}
+
+/// The project address that a pull sends the key to: an `https` address, or
+/// an `http` address only for a loopback host, so that the key does not
+/// cross a network in clear text. An address with a user, a password, a
+/// query or a fragment is refused.
+#[rule("rule_pull_refuses_address_with_extra_parts")]
 fn project_address(project: &str) -> anyhow::Result<String> {
     let address = project.trim_end_matches('/');
     let parsed = url::Url::parse(address)
@@ -133,6 +146,8 @@ fn project_address(project: &str) -> anyhow::Result<String> {
              only for a loopback host, because http sends the project key in clear text"
         );
     }
+    // The address as the URL parser writes it, without a final `/`: a scheme
+    // or a host in upper case names the same project as in lower case.
     Ok(parsed.as_str().trim_end_matches('/').to_owned())
 }
 
