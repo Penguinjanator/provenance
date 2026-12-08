@@ -284,7 +284,7 @@ fn workspace_release_versions_are_unified() {
         .as_array()
         .unwrap()
         .iter()
-        .all(|package| package["version"] == "0.4.0"));
+        .all(|package| package["version"] == "0.5.0"));
 
     let workspace = workspace_root();
     let sdk: Value = serde_json::from_slice(
@@ -295,8 +295,8 @@ fn workspace_release_versions_are_unified() {
         &fs::read(workspace.join("packages/create-provenance/package.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(sdk["version"], "0.4.0");
-    assert_eq!(initializer["version"], "0.4.0");
+    assert_eq!(sdk["version"], "0.5.0");
+    assert_eq!(initializer["version"], "0.5.0");
     let targets: Value =
         serde_json::from_slice(&fs::read(workspace.join(".github/release-targets.json")).unwrap())
             .unwrap();
@@ -319,7 +319,7 @@ fn workspace_release_versions_are_unified() {
         .as_object()
         .unwrap()
         .values()
-        .all(|version| version == "0.4.0"));
+        .all(|version| version == "0.5.0"));
 }
 
 #[test]
@@ -359,7 +359,7 @@ fn release_version_preflight_gates_every_artifact_build() {
     {
         let output = Command::new("bash")
             .arg(script)
-            .arg("v0.4.0")
+            .arg("v0.5.0")
             .current_dir(workspace)
             .output()
             .expect("run release version preflight");
