@@ -66,7 +66,7 @@ fn report_serialization_is_stable_and_explicit() {
         json!({
             "standard": "ASD-STE100",
             "issue": 9,
-            "analyzer_version": "0.4.0",
+            "analyzer_version": "0.5.0",
             "findings": [{
                 "rule": "8.1",
                 "kind": "violation",

@@ -70,7 +70,7 @@ fn main() {
             if std::path::Path::new(&env::var_os("FAKE_CARGO_DEPENDENCY_STATE").unwrap()).exists() {
                 metadata = metadata.replace(
                     "\"dependencies\":[]",
-                    "\"dependencies\":[{\"name\":\"provenance-sdk\",\"req\":\"=0.4.0\"}]",
+                    "\"dependencies\":[{\"name\":\"provenance-sdk\",\"req\":\"=0.5.0\"}]",
                 );
             }
             print!("{metadata}");
@@ -90,7 +90,7 @@ fn main() {
                 } else {
                     "dependencies"
                 };
-                manifest.push_str(&format!("\n[{table}]\nprovenance-sdk = \"=0.4.0\"\n"));
+                manifest.push_str(&format!("\n[{table}]\nprovenance-sdk = \"=0.5.0\"\n"));
                 fs::write(&manifest_path, manifest).unwrap();
             }
             fs::write(env::var_os("FAKE_CARGO_LOCK").unwrap(), "version = 4\n").unwrap();

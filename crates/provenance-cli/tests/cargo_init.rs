@@ -31,7 +31,7 @@ fn cargo_injected_argument_initializes_one_package_at_the_cli_version() {
         .exists());
     assert!(fixture
         .cargo_calls()
-        .contains("add provenance-sdk@=0.4.0 --dev --manifest-path"));
+        .contains("add provenance-sdk@=0.5.0 --dev --manifest-path"));
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn explicit_package_selects_its_manifest_directory_as_the_path_prefix() {
     assert_eq!(fixture.scope_path_prefix(), "crates/api");
     assert!(fixture
         .cargo_calls()
-        .contains("add provenance-sdk@=0.4.0 --dev --manifest-path"));
+        .contains("add provenance-sdk@=0.5.0 --dev --manifest-path"));
 }
 
 #[test]

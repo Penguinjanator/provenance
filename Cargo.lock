@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -2538,7 +2538,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-codegen"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "jsonschema",
  "prettyplease",
@@ -2556,7 +2556,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-contract"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "jsonschema",
  "provenance-core",
@@ -2573,7 +2573,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "camino",
@@ -2592,7 +2592,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-http-client"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "jsonschema",
@@ -2606,7 +2606,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-macros"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "camino",
  "proc-macro2",
@@ -2618,7 +2618,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-mcp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "futures",
@@ -2638,7 +2638,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-porcelain"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "provenance-core",
  "provenance-macros",
@@ -2651,7 +2651,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-report"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "camino",
@@ -2667,7 +2667,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-review"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2694,7 +2694,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-scanner"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "camino",
@@ -2709,7 +2709,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-sdk"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "camino",
@@ -2725,7 +2725,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-simulation"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "camino",
@@ -2742,7 +2742,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-ste100"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "hex",
  "jsonschema",
@@ -2757,7 +2757,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-store"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2793,7 +2793,7 @@ dependencies = [
 
 [[package]]
 name = "provenance-transport"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",

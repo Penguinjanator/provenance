@@ -2,7 +2,7 @@
   "issue": 9,
   "source_sha256": "d1f4ea9e7cd6e46b47aa9057209f99e78c0e9cfc4e27a5b07895b05c1a166431",
   "data_sha256": "1f60c843dc1c05fe564b06d57b041a9c13b8f5d7b26d56b26e64d83e30e90387",
-  "extractor_version": "0.4.0",
+  "extractor_version": "0.5.0",
   "technical_names": [
     "action",
     "anchor",
