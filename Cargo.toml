@@ -45,7 +45,7 @@ missing_panics_doc = "allow"
 must_use_candidate = "allow"
 module_name_repetitions = "allow"
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.100"
 license = "BUSL-1.1"
@@ -93,16 +93,16 @@ uuid = { version = "1.10", features = ["v4"] }
 hegeltest = { version = "=0.50.3", features = ["static-engine"] }
 trybuild = "1.0"
 predicates = "3.1"
-provenance-contract = { path = "crates/provenance-contract", version = "0.4.0" }
-provenance-core = { path = "crates/provenance-core", version = "0.4.0" }
-provenance-macros = { path = "crates/provenance-macros", version = "0.4.0" }
-provenance-mcp = { path = "crates/provenance-mcp", version = "0.4.0" }
-provenance-porcelain = { path = "crates/provenance-porcelain", version = "0.4.0" }
-provenance-report = { path = "crates/provenance-report", version = "0.4.0" }
-provenance-review = { path = "crates/provenance-review", version = "0.4.0" }
-provenance-scanner = { path = "crates/provenance-scanner", version = "0.4.0" }
-provenance-ste100 = { path = "crates/provenance-ste100", version = "0.4.0" }
-provenance-store = { path = "crates/provenance-store", version = "0.4.0" }
+provenance-contract = { path = "crates/provenance-contract", version = "0.5.0" }
+provenance-core = { path = "crates/provenance-core", version = "0.5.0" }
+provenance-macros = { path = "crates/provenance-macros", version = "0.5.0" }
+provenance-mcp = { path = "crates/provenance-mcp", version = "0.5.0" }
+provenance-porcelain = { path = "crates/provenance-porcelain", version = "0.5.0" }
+provenance-report = { path = "crates/provenance-report", version = "0.5.0" }
+provenance-review = { path = "crates/provenance-review", version = "0.5.0" }
+provenance-scanner = { path = "crates/provenance-scanner", version = "0.5.0" }
+provenance-ste100 = { path = "crates/provenance-ste100", version = "0.5.0" }
+provenance-store = { path = "crates/provenance-store", version = "0.5.0" }
 walkdir = "2.5"
 windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
 

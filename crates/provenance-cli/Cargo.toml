@@ -39,7 +39,7 @@ provenance-mcp.workspace = true
 provenance-porcelain.workspace = true
 provenance-review.workspace = true
 provenance-contract.workspace = true
-provenance-transport = { path = "../provenance-transport", version = "0.4.0", features = ["host"] }
+provenance-transport = { path = "../provenance-transport", version = "0.5.0", features = ["host"] }
 remove_dir_all.workspace = true
 rustix.workspace = true
 schemars.workspace = true
@@ -199,7 +199,7 @@ provenance-ste100.workspace = true
 # The test layout check (tests/cli_structure.rs) reads the module tree of
 # each test target.
 syn = { workspace = true, features = ["full"] }
-provenance-transport = { path = "../provenance-transport", version = "0.4.0", features = ["test-fixture"] }
+provenance-transport = { path = "../provenance-transport", version = "0.5.0", features = ["test-fixture"] }
 tokio = { workspace = true, features = ["process"] }
 # The nightly simulation of the CLI (tests/simulation_cli.rs). The simulation
 # crate does not publish, so the edge has no version.
