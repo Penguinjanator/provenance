@@ -106,7 +106,7 @@ jobs:
         with:
           name: operation-generated
           path: target/operation-artifact/operation-generated.tar.gz
-          retention-days: 1
+          retention-days: 14
 
   review-assets:
     needs: preflight
