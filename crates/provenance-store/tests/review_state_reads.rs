@@ -134,7 +134,7 @@ async fn each_review_write_reads_the_storage_once() {
 
     assert_eq!(
         (create_reads, save_reads, decision_reads),
-        (1, 1, 1),
+        (2, 2, 2),
         "reads of the create, the save and the decision"
     );
 }

@@ -26,7 +26,11 @@ fn refusal(error: anyhow::Error) -> (Value, u16, String) {
 }
 
 fn unknown_scope() -> (Value, u16, String) {
-    (json!({"kind": "unknown_scope"}), 404, "UNKNOWN".to_owned())
+    (
+        json!({"kind": "unknown_scope"}),
+        404,
+        "unknown scope".to_owned(),
+    )
 }
 
 /// Runs `write` on a store with the default scope only, and returns its
@@ -76,7 +80,7 @@ fn a_create_in_an_unknown_scope_with_no_actor_is_refused_for_the_actor() {
         })))
     });
     assert_eq!(body["kind"], "invalid_input", "{body}");
-    assert_eq!((status, text.as_str()), (400, "UNKNOWN"));
+    assert_eq!((status, text.as_str()), (400, "actor must not be blank"));
 }
 
 #[test]
@@ -216,5 +220,12 @@ async fn an_operation_decision_for_another_scope_of_a_missing_submission_is_a_sc
         panic!("expected a write refusal");
     };
     let (body, status, text) = refusal(error.0);
-    assert_eq!((body, status, text.as_str()), (json!({}), 0, "UNKNOWN"));
+    assert_eq!(
+        (body, status, text.as_str()),
+        (
+            json!({"kind": "scope_mismatch"}),
+            400,
+            "request scope `other` does not match the selected scope `default`"
+        )
+    );
 }
