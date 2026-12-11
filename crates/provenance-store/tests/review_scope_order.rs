@@ -161,7 +161,12 @@ async fn an_operation_that_cannot_enter_the_write_section_gives_the_lock_path_in
     )
     .unwrap();
     let repository = Repository::open(root.path(), "default").unwrap();
-    std::fs::create_dir_all(layout.publication_lock_path()).unwrap();
+    // A directory in place of the lock file: the lock cannot be opened.
+    let lock = layout.publication_lock_path();
+    if lock.exists() {
+        std::fs::remove_file(&lock).unwrap();
+    }
+    std::fs::create_dir_all(&lock).unwrap();
     let context = PreparedContext::for_scope(PreparedScope {
         repository,
         requested_target: "selected".into(),
