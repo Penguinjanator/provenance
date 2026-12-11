@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 
 /// The answer body and status of `error`, as a CLI or API user sees them.
 fn refusal(error: &WriteError) -> (Value, u16) {
-    (serde_json::to_value(&error).unwrap(), error.status())
+    (serde_json::to_value(error).unwrap(), error.status())
 }
 
 fn unknown_scope() -> (Value, u16) {
