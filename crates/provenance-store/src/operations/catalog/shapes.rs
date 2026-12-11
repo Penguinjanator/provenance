@@ -152,15 +152,20 @@ impl<S: ScopedWriteSpec> OperationShape<S> for ScopedWrite {
         context: PreparedContext,
         request: S::Request,
     ) -> OperationFuture<S::Success, OperationError<Self::Failure>> {
+        // The write reads the state once: the check that the manifest
+        // declares the scope reads the view of the section of the write.
         handled(async move {
-            let context = context.scope()?;
-            if let Some(scope) = S::request_scope(&request) {
-                context.repository.ensure_selected(scope)?;
-            }
-            let store = context.repository.store();
-            S::write(&store, context.repository.scope().clone(), request).map_err(|error| {
-                WriteError(error).in_repository(context.repository.layout().root())
-            })
+            let repository = context.unchecked_scope()?.repository;
+            let written = repository.store().with_repository_publication(|held| {
+                super::context::declared(&repository, held)?;
+                if let Some(scope) = S::request_scope(&request) {
+                    repository
+                        .ensure_selected(scope)
+                        .map_err(|mismatch| WriteError::from(mismatch).0)?;
+                }
+                Ok(S::write(held, repository.scope().clone(), request))
+            })?;
+            written.map_err(|error| WriteError(error).in_repository(repository.layout().root()))
         })
     }
 }
