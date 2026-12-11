@@ -44,8 +44,8 @@ use std::sync::Arc;
 const HISTORY: [&str; 3] = ["review-evidence", "review-history", "review-history-entry"];
 
 /// The number of calls of `run` to read operations: the 25 reads, the read
-/// of the new Requirement, and each record again at the end.
-const READS: usize = 25 + 1 + 6;
+/// of the new Requirement, each record again at the end, and the 11 searches.
+const READS: usize = 25 + 1 + 6 + 11;
 
 /// The home, temporary and working directories of the process, set back
 /// when dropped, so the next test of this binary in the same process makes

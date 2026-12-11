@@ -41,6 +41,8 @@ mod history_long;
 mod history_pages;
 #[path = "support/memory.rs"]
 mod memory;
+#[path = "read_operations_on_memory/search.rs"]
+mod search;
 #[path = "support/sqlite_database.rs"]
 mod sqlite_database;
 #[path = "read_operations_on_memory/work_bound.rs"]

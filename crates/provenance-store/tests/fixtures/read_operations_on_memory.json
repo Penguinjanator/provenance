@@ -293,5 +293,70 @@
       "status": 404
     },
     "operation": "review-discussion-messages"
+  },
+  {
+    "answer": {
+      "has_more": false,
+      "limit": 50,
+      "next_cursor": null,
+      "nodes": [
+        {
+          "id": "source_expiry",
+          "name": "Share link notes",
+          "node_type": "source",
+          "reference": "Notes on the expiry of share links.",
+          "scope_id": "default",
+          "source_type": "project_artifact",
+          "url": null
+        },
+        {
+          "id": "req_expiry",
+          "node_type": "requirement",
+          "scope_id": "default",
+          "statement": "Share links expire",
+          "status": "active"
+        },
+        {
+          "context": "Links go to people outside the team.",
+          "id": "res_expiry",
+          "inputs": [],
+          "node_type": "resolution",
+          "position": "Share links expire after a fixed time.",
+          "rationale": "An old link gives access to a person who left.",
+          "requirement_ids": [
+            "req_expiry"
+          ],
+          "scope_id": "default",
+          "status": "draft",
+          "title": "Expire share links"
+        },
+        {
+          "id": "rule_expiry",
+          "node_type": "rule",
+          "requirement_ids": [
+            "req_expiry"
+          ],
+          "scope_id": "default",
+          "severity": "medium",
+          "statement": "Share links expire",
+          "status": "active"
+        },
+        {
+          "depends_on": [],
+          "id": "q_expiry",
+          "links": [],
+          "node_type": "question",
+          "question": "How long does a share link stay valid?",
+          "requirement_id": "req_expiry",
+          "resolution_method": "ask",
+          "scope_id": "default",
+          "status": "open",
+          "topic_id": "topic_expiry"
+        }
+      ],
+      "operation": "search",
+      "protocol_version": 9
+    },
+    "operation": "search"
   }
 ]

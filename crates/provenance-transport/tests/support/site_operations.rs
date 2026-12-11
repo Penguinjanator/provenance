@@ -170,7 +170,37 @@ pub async fn run(http: &Http, root: &str) -> Transcript {
         out.get(http, &format!("/{plural}/{id}"), &format!("/{plural}/{id}"))
             .await;
     }
+    searches(&mut out, http).await;
     out
+}
+
+/// The searches of the review page: the text of the fixture in each record
+/// kind, a text that no record holds, no text, the lifecycle filter with a
+/// page of one record, and two pages of one record that the cursor of the
+/// first page joins.
+async fn searches(out: &mut Transcript, http: &Http) {
+    for (plural, _, _) in KINDS {
+        let path = format!("/{plural}?query=search&text=shared");
+        out.get(http, &path, &path).await;
+    }
+    for path in [
+        "/requirements?query=search&text=no%20record%20holds%20this",
+        "/requirements?query=search",
+        "/requirements?query=search&text=shared&exclude_terminal=true&limit=1",
+    ] {
+        out.get(http, path, path).await;
+    }
+    let first = "/requirements?query=search&limit=1";
+    let page = out.get(http, first, first).await;
+    let cursor = page["meta"]["next_cursor"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no cursor in {page}"));
+    out.get(
+        http,
+        &format!("{first}&cursor={cursor}"),
+        &format!("{first}&cursor=<cursor>"),
+    )
+    .await;
 }
 
 async fn kind(out: &mut Transcript, http: &Http, plural: &str, singular: &str, id: &str) {

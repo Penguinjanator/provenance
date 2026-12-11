@@ -2332,5 +2332,303 @@
       "etag": "<generated>"
     },
     "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "id": "source_shared",
+            "name": "Shared source",
+            "node_type": "source",
+            "scope_id": "default",
+            "source_type": "document",
+            "url": null
+          }
+        ]
+      },
+      "meta": {
+        "has_more": false,
+        "limit": 50,
+        "next_cursor": false
+      }
+    },
+    "call": "GET /sources?query=search&text=shared",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "id": "req_shared",
+            "node_type": "requirement",
+            "scope_id": "default",
+            "statement": "The graph is readable.",
+            "status": "active"
+          }
+        ]
+      },
+      "meta": {
+        "has_more": false,
+        "limit": 50,
+        "next_cursor": false
+      }
+    },
+    "call": "GET /requirements?query=search&text=shared",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "id": "resolution_shared",
+            "inputs": [],
+            "node_type": "resolution",
+            "position": "The shared graph is readable.",
+            "rationale": "The reader uses the shared contract.",
+            "requirement_ids": [
+              "req_shared"
+            ],
+            "scope_id": "default",
+            "status": "draft",
+            "title": "Shared resolution"
+          }
+        ]
+      },
+      "meta": {
+        "has_more": false,
+        "limit": 50,
+        "next_cursor": false
+      }
+    },
+    "call": "GET /resolutions?query=search&text=shared",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "id": "rule_shared",
+            "node_type": "rule",
+            "requirement_ids": [
+              "req_shared"
+            ],
+            "scope_id": "default",
+            "severity": "high",
+            "statement": "The shared graph is readable.",
+            "status": "review"
+          }
+        ]
+      },
+      "meta": {
+        "has_more": false,
+        "limit": 50,
+        "next_cursor": false
+      }
+    },
+    "call": "GET /rules?query=search&text=shared",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "id": "topic_shared",
+            "links": [],
+            "node_type": "topic",
+            "requirement_id": "req_shared",
+            "scope_id": "default",
+            "status": "open",
+            "title": "Shared topic"
+          }
+        ]
+      },
+      "meta": {
+        "has_more": false,
+        "limit": 50,
+        "next_cursor": false
+      }
+    },
+    "call": "GET /topics?query=search&text=shared",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "depends_on": [],
+            "id": "question_shared",
+            "links": [],
+            "node_type": "question",
+            "question": "Which shared record applies?",
+            "requirement_id": "req_shared",
+            "resolution_method": "research",
+            "scope_id": "default",
+            "status": "open",
+            "topic_id": "topic_shared"
+          }
+        ]
+      },
+      "meta": {
+        "has_more": false,
+        "limit": 50,
+        "next_cursor": false
+      }
+    },
+    "call": "GET /questions?query=search&text=shared",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": []
+      },
+      "meta": {
+        "has_more": false,
+        "limit": 50,
+        "next_cursor": false
+      }
+    },
+    "call": "GET /requirements?query=search&text=no%20record%20holds%20this",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "id": "req_new",
+            "node_type": "requirement",
+            "refines": [
+              "req_shared"
+            ],
+            "scope_id": "default",
+            "statement": "The record req_new is new.",
+            "status": "discovery"
+          },
+          {
+            "id": "req_shared",
+            "node_type": "requirement",
+            "scope_id": "default",
+            "statement": "The graph is readable.",
+            "status": "active"
+          }
+        ]
+      },
+      "meta": {
+        "has_more": false,
+        "limit": 50,
+        "next_cursor": false
+      }
+    },
+    "call": "GET /requirements?query=search",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "id": "req_shared",
+            "node_type": "requirement",
+            "scope_id": "default",
+            "statement": "The graph is readable.",
+            "status": "active"
+          }
+        ]
+      },
+      "meta": {
+        "has_more": false,
+        "limit": 1,
+        "next_cursor": false
+      }
+    },
+    "call": "GET /requirements?query=search&text=shared&exclude_terminal=true&limit=1",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "id": "req_new",
+            "node_type": "requirement",
+            "refines": [
+              "req_shared"
+            ],
+            "scope_id": "default",
+            "statement": "The record req_new is new.",
+            "status": "discovery"
+          }
+        ]
+      },
+      "meta": {
+        "has_more": true,
+        "limit": 1,
+        "next_cursor": true
+      }
+    },
+    "call": "GET /requirements?query=search&limit=1",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "id": "req_shared",
+            "node_type": "requirement",
+            "scope_id": "default",
+            "statement": "The graph is readable.",
+            "status": "active"
+          }
+        ]
+      },
+      "meta": {
+        "has_more": false,
+        "limit": 1,
+        "next_cursor": false
+      }
+    },
+    "call": "GET /requirements?query=search&limit=1&cursor=<cursor>",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
   }
 ]

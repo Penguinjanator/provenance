@@ -23,6 +23,6 @@ async fn the_site_operations_answer_as_the_checked_transcript() {
     allow_reviewer(&repo);
     let root = repo.dir.path().to_str().unwrap().to_owned();
     let transcript = run(&Http::over(repo.open()), &root).await;
-    assert_eq!(transcript.answers.len(), 67);
+    assert_eq!(transcript.answers.len(), 78);
     assert_pinned(&transcript.pinned());
 }
