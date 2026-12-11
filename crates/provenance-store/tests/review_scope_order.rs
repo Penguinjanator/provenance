@@ -20,7 +20,7 @@ use provenance_store::write_error::WriteError;
 use serde_json::{json, Value};
 
 /// The answer body and status of `error`, as a CLI or API user sees them.
-fn refusal(error: WriteError) -> (Value, u16) {
+fn refusal(error: &WriteError) -> (Value, u16) {
     (serde_json::to_value(&error).unwrap(), error.status())
 }
 
@@ -63,7 +63,7 @@ async fn refused_operation<O: Operation<Failure = OperationError<WriteError>>>(
     let OperationError::Handler(error) = error else {
         panic!("expected a write refusal");
     };
-    refusal(error)
+    refusal(&error)
 }
 
 #[tokio::test]
@@ -122,7 +122,7 @@ async fn an_operation_decision_for_another_scope_of_a_missing_submission_is_a_sc
     let OperationError::Handler(error) = error else {
         panic!("expected a write refusal");
     };
-    assert_eq!(refusal(error), (json!({"kind": "scope_mismatch"}), 400));
+    assert_eq!(refusal(&error), (json!({"kind": "scope_mismatch"}), 400));
 }
 
 #[tokio::test]
@@ -182,7 +182,7 @@ async fn an_operation_that_cannot_enter_the_write_section_gives_the_lock_path_in
     else {
         panic!("expected a write refusal");
     };
-    let (body, status) = refusal(error);
+    let (body, status) = refusal(&error);
     assert_eq!((body["kind"].as_str(), status), (Some("write_failed"), 500));
     let cause = body["cause"].as_str().unwrap_or_default();
     assert!(
