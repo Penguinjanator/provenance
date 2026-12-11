@@ -170,7 +170,25 @@ pub async fn run(http: &Http, root: &str) -> Transcript {
         out.get(http, &format!("/{plural}/{id}"), &format!("/{plural}/{id}"))
             .await;
     }
+    searches(&mut out, http).await;
     out
+}
+
+/// The searches of the review page: the text of the fixture in each record
+/// kind, a text that no record holds, no text, and the lifecycle filter with
+/// a page of one record.
+async fn searches(out: &mut Transcript, http: &Http) {
+    for (plural, _, _) in KINDS {
+        let path = format!("/{plural}?query=search&text=shared");
+        out.get(http, &path, &path).await;
+    }
+    for path in [
+        "/requirements?query=search&text=no%20record%20holds%20this",
+        "/requirements?query=search",
+        "/requirements?query=search&text=shared&exclude_terminal=true&limit=1",
+    ] {
+        out.get(http, path, path).await;
+    }
 }
 
 async fn kind(out: &mut Transcript, http: &Http, plural: &str, singular: &str, id: &str) {
