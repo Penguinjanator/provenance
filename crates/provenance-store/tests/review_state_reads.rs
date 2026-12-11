@@ -90,10 +90,10 @@ where
         .unwrap()
 }
 
-/// A create, a save and a decision each read the storage once for the
-/// check that the manifest declares the scope, and once for the write.
+/// A create, a save and a decision each read the storage once. The check
+/// that the manifest declares the scope reads the view of the write.
 #[tokio::test]
-async fn each_review_write_reads_the_storage_once_after_the_scope_check() {
+async fn each_review_write_reads_the_storage_once() {
     let (_root, storage, repository) = repository();
     storage.taken();
 
@@ -134,7 +134,7 @@ async fn each_review_write_reads_the_storage_once_after_the_scope_check() {
 
     assert_eq!(
         (create_reads, save_reads, decision_reads),
-        (2, 2, 2),
+        (1, 1, 1),
         "reads of the create, the save and the decision"
     );
 }

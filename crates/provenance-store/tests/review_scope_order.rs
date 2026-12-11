@@ -7,8 +7,14 @@
 //! each check of the stored records. A refused write changes no key.
 
 use crate::review_state_reads::repository;
+use provenance_core::protocol::failure::OperationError;
+use provenance_core::{Manifest, RepoPathPrefix, ScopeId};
+use provenance_store::operations::catalog::{
+    invoke_typed, CreateRequirementResource, DecideRecordReview, Operation, PreparedContext,
+    PreparedScope, UpdateRequirementResource,
+};
 use provenance_store::state_store::StateStore;
-use provenance_store::storage::StateStorage;
+use provenance_store::storage::{Atomicity, StateKey, StateStorage, WriteSet};
 use provenance_store::write_error::WriteError;
 use serde_json::{json, Value};
 
@@ -117,4 +123,98 @@ fn a_withdrawal_in_an_unknown_scope_of_a_missing_submission_is_an_unknown_scope(
         })))
     });
     assert_eq!(refused, unknown_scope());
+}
+
+/// Runs operation `O` on a repository whose manifest stops declaring its
+/// selected scope after it opened, and returns its refusal. The stored
+/// state does not change.
+async fn refused_operation<O: Operation<Failure = OperationError<WriteError>>>(
+    request: Value,
+) -> (Value, u16, String) {
+    let (_root, storage, repository) = repository();
+    let manifest =
+        Manifest::default_with_scope(ScopeId::new("other").unwrap(), RepoPathPrefix::new("other"));
+    storage
+        .publish(WriteSet::new(Atomicity::WholeSet).put(
+            StateKey::new("manifest.json").unwrap(),
+            serde_json::to_vec(&manifest).unwrap(),
+        ))
+        .unwrap();
+    let before = storage.read_view().unwrap();
+    let context = PreparedContext::for_scope(PreparedScope {
+        repository,
+        requested_target: "selected".into(),
+    });
+    let error = invoke_typed::<O>(context, input(request))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        storage.read_view().unwrap(),
+        before,
+        "a refused write changes no key"
+    );
+    let OperationError::Handler(error) = error else {
+        panic!("expected a write refusal");
+    };
+    refusal(error.0)
+}
+
+#[tokio::test]
+async fn an_operation_create_with_no_actor_in_an_undeclared_scope_is_an_unknown_scope() {
+    let refused = refused_operation::<CreateRequirementResource>(json!({
+        "actor": "", "id": "req_a", "statement": "The system stores records.",
+        "description": null, "status": "discovery", "refines": ["req_missing"],
+        "depends_on": [], "supersedes": [], "spawned_by": null, "origin_thread": null,
+        "origin_message": null, "origin": null
+    }))
+    .await;
+    assert_eq!(refused, unknown_scope());
+}
+
+#[tokio::test]
+async fn an_operation_save_of_a_missing_record_in_an_undeclared_scope_is_an_unknown_scope() {
+    let refused = refused_operation::<UpdateRequirementResource>(json!({
+        "actor": "agent", "expected_etag": "stale", "declared_by": null,
+        "statement": "Changed.", "description": null, "status": null,
+        "clear_fields": [], "relationships": null, "id": "req_missing"
+    }))
+    .await;
+    assert_eq!(refused, unknown_scope());
+}
+
+#[tokio::test]
+async fn an_operation_decision_for_another_scope_in_an_undeclared_scope_is_an_unknown_scope() {
+    let refused = refused_operation::<DecideRecordReview>(json!({
+        "scope_id": "other", "record_kind": "requirement", "record_id": "req_missing",
+        "actor": {"identity_type": "human", "id": "reviewer"},
+        "proposal_id": "proposal_missing", "decision": "rejected", "rationale": "Because"
+    }))
+    .await;
+    assert_eq!(refused, unknown_scope());
+}
+
+/// A decision for another scope in a declared scope is a scope mismatch,
+/// which comes before every check of the stored records.
+#[tokio::test]
+async fn an_operation_decision_for_another_scope_of_a_missing_submission_is_a_scope_mismatch() {
+    let (_root, storage, repository) = repository();
+    let before = storage.read_view().unwrap();
+    let context = PreparedContext::for_scope(PreparedScope {
+        repository,
+        requested_target: "selected".into(),
+    });
+    let request = json!({
+        "scope_id": "other", "record_kind": "requirement", "record_id": "req_missing",
+        "actor": {"identity_type": "human", "id": "reviewer"},
+        "proposal_id": "proposal_missing", "decision": "rejected", "rationale": "Because"
+    });
+    let error = invoke_typed::<DecideRecordReview>(context, input(request))
+        .await
+        .unwrap_err();
+    assert_eq!(storage.read_view().unwrap(), before);
+    let OperationError::Handler(error) = error else {
+        panic!("expected a write refusal");
+    };
+    let (body, status, text) = refusal(error.0);
+    assert_eq!((body, status, text.as_str()), (json!({}), 0, "UNKNOWN"));
 }
