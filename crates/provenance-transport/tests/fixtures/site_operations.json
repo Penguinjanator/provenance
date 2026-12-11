@@ -2577,5 +2577,58 @@
       "content-type": "application/json"
     },
     "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "id": "req_new",
+            "node_type": "requirement",
+            "refines": [
+              "req_shared"
+            ],
+            "scope_id": "default",
+            "statement": "The record req_new is new.",
+            "status": "discovery"
+          }
+        ]
+      },
+      "meta": {
+        "has_more": true,
+        "limit": 1,
+        "next_cursor": true
+      }
+    },
+    "call": "GET /requirements?query=search&limit=1",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  {
+    "body": {
+      "data": {
+        "items": [
+          {
+            "id": "req_shared",
+            "node_type": "requirement",
+            "scope_id": "default",
+            "statement": "The graph is readable.",
+            "status": "active"
+          }
+        ]
+      },
+      "meta": {
+        "has_more": false,
+        "limit": 1,
+        "next_cursor": false
+      }
+    },
+    "call": "GET /requirements?query=search&limit=1&cursor=<cursor>",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
   }
 ]

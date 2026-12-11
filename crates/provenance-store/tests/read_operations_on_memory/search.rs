@@ -6,7 +6,6 @@ use crate::{read, repository};
 use provenance_core::{ResolutionStatus, StableId};
 use provenance_macros::verifies;
 use provenance_store::cache::catch_up_in_publish;
-use provenance_store::operations::read_operations::READ_OPERATIONS;
 use provenance_store::state_store::CreateResolutionInput;
 use serde_json::{json, Value};
 
@@ -18,14 +17,6 @@ fn found(answer: &Value) -> Vec<&str> {
         .iter()
         .map(|node| node["id"].as_str().unwrap())
         .collect()
-}
-
-/// Implementation aid: the published list of the port names `search`, so
-/// the router gives a search to the port of a binding. No Rule names the
-/// list.
-#[test]
-fn the_port_runs_search() {
-    assert!(READ_OPERATIONS.contains(&"search"), "{READ_OPERATIONS:?}");
 }
 
 #[verifies("rule_porcelain_search_crosses_kinds", examples)]
@@ -52,9 +43,9 @@ async fn a_search_finds_records_of_each_kind_by_text() {
     assert_eq!(answer["next_cursor"], Value::Null, "{answer}");
 }
 
-#[verifies("rule_porcelain_search_text_optional", examples)]
+#[verifies("rule_search_page_with_more_holds_a_record", examples)]
 #[tokio::test]
-async fn a_search_with_no_match_gives_no_records() {
+async fn a_search_with_no_match_gives_one_empty_page() {
     let (_root, repository, _) = repository().await;
     catch_up_in_publish(&repository).await.unwrap();
 
@@ -66,6 +57,24 @@ async fn a_search_with_no_match_gives_no_records() {
     .await;
 
     assert_eq!(found(&answer), Vec::<&str>::new(), "{answer}");
+    assert_eq!(answer["has_more"], false, "{answer}");
+    assert_eq!(answer["next_cursor"], Value::Null, "{answer}");
+}
+
+#[verifies("rule_porcelain_search_text_optional", examples)]
+#[tokio::test]
+async fn a_search_with_no_text_finds_records_by_the_filters() {
+    let (_root, repository, _) = repository().await;
+    catch_up_in_publish(&repository).await.unwrap();
+
+    let answer = read(
+        &repository,
+        "search",
+        json!({ "node_types": ["rule", "question"], "exclude_terminal": true }),
+    )
+    .await;
+
+    assert_eq!(found(&answer), ["rule_expiry", "q_expiry"], "{answer}");
     assert_eq!(answer["has_more"], false, "{answer}");
 }
 
@@ -125,9 +134,7 @@ fn rejected(id: &str) -> CreateResolutionInput {
     }
 }
 
-/// Implementation aid: the limit and the cursor of the route page a search
-/// through the port as they page it in the router. No Rule names the page
-/// size of a search.
+#[verifies("rule_search_page_with_more_holds_a_record", examples)]
 #[tokio::test]
 async fn the_limit_and_the_cursor_page_a_search() {
     let (_root, repository, _) = repository().await;
