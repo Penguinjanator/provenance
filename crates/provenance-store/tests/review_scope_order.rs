@@ -172,10 +172,9 @@ async fn an_operation_that_cannot_enter_the_write_section_gives_the_lock_path_in
         "supersedes": [], "spawned_by": null, "origin_thread": null,
         "origin_message": null, "origin": null
     });
-    let error = invoke_typed::<CreateRequirementResource>(context, input(request))
-        .await
-        .unwrap_err();
-    let OperationError::Handler(error) = error else {
+    let Err(OperationError::Handler(error)) =
+        invoke_typed::<CreateRequirementResource>(context, input(request)).await
+    else {
         panic!("expected a write refusal");
     };
     let (body, status) = refusal(error);
