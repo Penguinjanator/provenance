@@ -52,7 +52,7 @@ fn scope() -> ScopeId {
 
 /// A repository whose manifest declares the default scope and allowlists
 /// the human reviewer `reviewer`.
-fn repository() -> (tempfile::TempDir, Arc<Counting>, Repository) {
+pub fn repository() -> (tempfile::TempDir, Arc<Counting>, Repository) {
     let mut manifest = Manifest::default_with_scope(scope(), RepoPathPrefix::new("."));
     manifest.disposition_actor_ids = std::iter::once(DispositionActor::human("reviewer")).collect();
     let entries = BTreeMap::from([(

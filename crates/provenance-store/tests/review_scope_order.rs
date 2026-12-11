@@ -1,0 +1,120 @@
+//! Which refusal wins when a review write names a scope that the manifest
+//! does not declare and its record or request is also wrong.
+//!
+//! Characterization: these tests pin the order of the checks before a
+//! change of how a review write reads the state. No Rule covers the order.
+//! The checks of the request alone come first; the scope check comes before
+//! each check of the stored records. A refused write changes no key.
+
+use crate::review_state_reads::repository;
+use provenance_store::state_store::StateStore;
+use provenance_store::storage::StateStorage;
+use provenance_store::write_error::WriteError;
+use serde_json::{json, Value};
+
+/// The kind, status and text of `error`, as the write operation frames it.
+fn refusal(error: anyhow::Error) -> (Value, u16, String) {
+    let text = format!("{error:#}");
+    let error = WriteError(error);
+    (serde_json::to_value(&error).unwrap(), error.status(), text)
+}
+
+fn unknown_scope() -> (Value, u16, String) {
+    (json!({"kind": "unknown_scope"}), 404, "UNKNOWN".to_owned())
+}
+
+/// Runs `write` on a store with the default scope only, and returns its
+/// refusal. The stored state does not change.
+fn refused<R: std::fmt::Debug>(
+    write: impl FnOnce(&StateStore) -> anyhow::Result<R>,
+) -> (Value, u16, String) {
+    let (_root, storage, repository) = repository();
+    let before = storage.read_view().unwrap();
+    let error = write(&repository.store()).unwrap_err();
+    assert_eq!(
+        storage.read_view().unwrap(),
+        before,
+        "a refused write changes no key"
+    );
+    refusal(error)
+}
+
+fn input<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn a_create_in_an_unknown_scope_that_refines_a_missing_record_is_an_unknown_scope() {
+    let refused = refused(|store| {
+        store.create_review_requirement(input(json!({
+            "actor": "agent", "origin": null,
+            "create": {
+                "scope_id": "ghost", "id": "req_a", "statement": "The system stores records.",
+                "status": "discovery", "refines": ["req_missing"], "depends_on": [],
+                "supersedes": []
+            }
+        })))
+    });
+    assert_eq!(refused, unknown_scope());
+}
+
+#[test]
+fn a_create_in_an_unknown_scope_with_no_actor_is_refused_for_the_actor() {
+    let (body, status, text) = refused(|store| {
+        store.create_review_requirement(input(json!({
+            "actor": "", "origin": null,
+            "create": {
+                "scope_id": "ghost", "id": "req_a", "statement": "The system stores records.",
+                "status": "discovery", "depends_on": [], "supersedes": []
+            }
+        })))
+    });
+    assert_eq!(body["kind"], "invalid_input", "{body}");
+    assert_eq!((status, text.as_str()), (400, "UNKNOWN"));
+}
+
+#[test]
+fn a_save_in_an_unknown_scope_of_a_missing_record_is_an_unknown_scope() {
+    let refused = refused(|store| {
+        store.save_requirement(input(json!({
+            "actor": "agent", "expected_etag": "stale", "relationships": null,
+            "update": {"scope_id": "ghost", "id": "req_missing", "statement": "Changed."}
+        })))
+    });
+    assert_eq!(refused, unknown_scope());
+}
+
+#[test]
+fn a_submission_in_an_unknown_scope_of_a_missing_record_is_an_unknown_scope() {
+    let refused = refused(|store| {
+        store.submit_record_review(input(json!({
+            "scope_id": "ghost", "actor": "agent", "record_kind": "requirement",
+            "record_id": "req_missing", "title": "Title", "summary": "Summary",
+            "source_ids": [], "evidence_references": [], "builds_on": [],
+            "revises": null, "expected_revision": null
+        })))
+    });
+    assert_eq!(refused, unknown_scope());
+}
+
+#[test]
+fn a_decision_in_an_unknown_scope_of_a_missing_submission_is_an_unknown_scope() {
+    let refused = refused(|store| {
+        store.decide_record_review(input(json!({
+            "scope_id": "ghost", "actor": {"identity_type": "human", "id": "reviewer"},
+            "proposal_id": "proposal_missing", "decision": "rejected", "rationale": "Because"
+        })))
+    });
+    assert_eq!(refused, unknown_scope());
+}
+
+#[test]
+fn a_withdrawal_in_an_unknown_scope_of_a_missing_submission_is_an_unknown_scope() {
+    let refused = refused(|store| {
+        store.withdraw_record_review(input(json!({
+            "scope_id": "ghost", "actor": {"identity_type": "agent", "id": "agent"},
+            "proposal_id": "proposal_missing"
+        })))
+    });
+    assert_eq!(refused, unknown_scope());
+}
