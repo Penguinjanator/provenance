@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 /// The memory adapter, with a count of the views that the engine reads.
 #[derive(Debug)]
-struct Counting {
+pub struct Counting {
     inner: MemoryStateStorage,
     reads: AtomicUsize,
 }
