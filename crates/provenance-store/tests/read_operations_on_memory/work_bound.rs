@@ -196,8 +196,13 @@ async fn each_port_page_past_its_work_bound_refuses_with_the_page_budget() {
         .collect();
     assert_eq!(pages.len(), 7, "{pages:?}");
     for operation in pages {
+        let request = if operation == "search" {
+            json!({ "text": "share link" })
+        } else {
+            json!({})
+        };
         assert_eq!(
-            read(&repository, operation, json!({})).await,
+            read(&repository, operation, request).await,
             refusal(),
             "{operation}"
         );
