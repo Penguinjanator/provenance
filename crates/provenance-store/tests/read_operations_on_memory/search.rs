@@ -1,11 +1,13 @@
 //! The search operation through the read operations port: the request and
 //! the answer of `search` that the route `GET /<family>?query=search` runs.
 
-use crate::{read, repository, requirement};
-use provenance_core::RequirementStatus;
+use crate::memory::scope;
+use crate::{read, repository};
+use provenance_core::{ResolutionStatus, StableId};
 use provenance_macros::verifies;
 use provenance_store::cache::catch_up_in_publish;
 use provenance_store::operations::read_operations::READ_OPERATIONS;
+use provenance_store::state_store::CreateResolutionInput;
 use serde_json::{json, Value};
 
 /// The ids of the records of a search answer, in their order.
@@ -71,21 +73,21 @@ async fn a_search_with_no_match_gives_no_records() {
 #[tokio::test]
 async fn the_kind_and_lifecycle_filters_narrow_a_search() {
     let (_root, repository, _) = repository().await;
-    let mut archived = requirement("req_archived_link");
-    archived.statement = "Share links of a person who left stop".into();
-    archived.status = RequirementStatus::Archived;
-    repository.store().create_requirement(archived).unwrap();
+    repository
+        .store()
+        .create_resolution(rejected("res_rejected_link"))
+        .unwrap();
     catch_up_in_publish(&repository).await.unwrap();
 
     let kinds = read(
         &repository,
         "search",
-        json!({ "text": "share link", "node_types": ["requirement", "question"] }),
+        json!({ "text": "share link", "node_types": ["resolution", "question"] }),
     )
     .await;
     assert_eq!(
         found(&kinds),
-        ["req_archived_link", "req_expiry", "q_expiry"],
+        ["res_expiry", "res_rejected_link", "q_expiry"],
         "{kinds}"
     );
 
@@ -94,12 +96,33 @@ async fn the_kind_and_lifecycle_filters_narrow_a_search() {
         "search",
         json!({
             "text": "share link",
-            "node_types": ["requirement"],
+            "node_types": ["resolution"],
             "exclude_terminal": true,
         }),
     )
     .await;
-    assert_eq!(found(&live), ["req_expiry"], "{live}");
+    assert_eq!(found(&live), ["res_expiry"], "{live}");
+}
+
+/// A rejected Resolution `id` whose title holds the text "share link".
+fn rejected(id: &str) -> CreateResolutionInput {
+    CreateResolutionInput {
+        scope_id: scope(),
+        id: StableId::new(id).unwrap(),
+        title: "Keep share links open".into(),
+        requirement_ids: vec![StableId::new("req_expiry").unwrap()],
+        supersedes: Vec::new(),
+        position: "Share links do not expire.".into(),
+        rationale: "An old link must stay usable.".into(),
+        status: ResolutionStatus::Rejected,
+        context: None,
+        inputs: Vec::new(),
+        made_by: None,
+        approved_by: None,
+        approved_at: None,
+        origin_thread: None,
+        origin_message: None,
+    }
 }
 
 /// Implementation aid: the limit and the cursor of the route page a search

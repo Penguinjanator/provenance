@@ -52,6 +52,7 @@ pub fn reads() -> Vec<(&'static str, Value)> {
                 "selector": { "kind": "discussion", "discussion_id": "discussion_none" },
             }),
         ),
+        ("search", json!({ "text": "share link" })),
     ]
 }
 

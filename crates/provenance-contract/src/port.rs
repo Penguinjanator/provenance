@@ -8,6 +8,7 @@ use provenance_core::protocol::ResponseMeta;
 use provenance_store::operations::catalog::{
     ContextKind, ExecutionNeeds, GetReviewedResource, Operation, ReadDocument, RequestedContext,
     ReviewDiscussionMessages, ReviewDiscussions, ReviewEvidence, ReviewHistory, ReviewHistoryEntry,
+    Search,
 };
 use provenance_store::operations::family_operations::{
     PageQuestions, PageRequirements, PageResolutions, PageRules, PageSources, PageTopics,
@@ -59,7 +60,7 @@ impl Checks {
 
 /// The checks of each operation in `READ_OPERATIONS`, in its order. They are made once, at the
 /// first call through a port.
-static CHECKS: LazyLock<[Checks; 13]> = LazyLock::new(|| {
+static CHECKS: LazyLock<[Checks; 14]> = LazyLock::new(|| {
     [
         Checks::of::<PageSources>(),
         Checks::of::<PageRequirements>(),
@@ -74,6 +75,7 @@ static CHECKS: LazyLock<[Checks; 13]> = LazyLock::new(|| {
         Checks::of::<ReviewHistory>(),
         Checks::of::<ReviewHistoryEntry>(),
         Checks::of::<ReviewEvidence>(),
+        Checks::of::<Search>(),
     ]
 });
 

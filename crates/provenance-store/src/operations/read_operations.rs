@@ -50,8 +50,9 @@ pub trait ReadOperations: Send + Sync + Debug {
 ///
 /// They are the page of each record family that the review page lists, one
 /// reviewed record, the document of a Requirement, the Discussions and
-/// messages of a record, and the history of a record: its versions, one
-/// version, and the evidence of one version. None of them writes.
+/// messages of a record, the history of a record: its versions, one
+/// version, and the evidence of one version, and the search of the records
+/// by text, kind and lifecycle. None of them writes.
 pub const READ_OPERATIONS: &[&str] = &[
     "page-sources",
     "page-requirements",
@@ -66,6 +67,7 @@ pub const READ_OPERATIONS: &[&str] = &[
     "review-history",
     "review-history-entry",
     "review-evidence",
+    "search",
 ];
 
 /// The name in [`READ_OPERATIONS`] that equals `operation`.

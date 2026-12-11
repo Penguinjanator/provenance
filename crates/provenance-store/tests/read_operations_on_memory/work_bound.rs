@@ -183,8 +183,8 @@ async fn each_family_page_past_its_work_bound_refuses_with_the_page_budget() {
     }
 }
 
-/// Each page of the read operations port past its work bound answers the
-/// page budget refusal, as `read-document` does.
+/// Each page of the read operations port and its search, past the work
+/// bound, answer the page budget refusal, as `read-document` does.
 #[tokio::test]
 #[verifies("rule_query_pages_bound_shared_reads", examples)]
 async fn each_port_page_past_its_work_bound_refuses_with_the_page_budget() {
@@ -192,9 +192,9 @@ async fn each_port_page_past_its_work_bound_refuses_with_the_page_budget() {
     let pages: Vec<_> = READ_OPERATIONS
         .iter()
         .copied()
-        .filter(|operation| operation.starts_with("page-"))
+        .filter(|operation| operation.starts_with("page-") || *operation == "search")
         .collect();
-    assert_eq!(pages.len(), 6, "{pages:?}");
+    assert_eq!(pages.len(), 7, "{pages:?}");
     for operation in pages {
         assert_eq!(
             read(&repository, operation, json!({})).await,
