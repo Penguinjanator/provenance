@@ -1,6 +1,7 @@
 //! Resources required before an operation can run.
 use crate::operations::read_policy::ReadPolicy;
 use crate::repository::Repository;
+use crate::state_store::StateStore;
 use provenance_core::protocol::{
     failure::OperationFailure,
     repository::{RepositoryContext, RepositoryScope, RepositoryTarget},
@@ -120,9 +121,14 @@ impl PreparedContext {
     }
     /// The scope of the operation, after the check that the manifest declares it.
     pub(super) fn scope(self) -> anyhow::Result<PreparedScope> {
-        let scope = self.scope.ok_or(OperationFailure::UnavailableNeeds)?;
-        declared(&scope.repository)?;
+        let scope = self.unchecked_scope()?;
+        declared(&scope.repository, &scope.repository.store())?;
         Ok(scope)
+    }
+    /// The scope of the operation, with no check of the manifest. The caller
+    /// does the check with [`declared`] on the store of its own section.
+    pub(super) fn unchecked_scope(self) -> Result<PreparedScope, OperationFailure> {
+        self.scope.ok_or(OperationFailure::UnavailableNeeds)
     }
     pub(super) fn repository(self) -> Result<PreparedRepository, OperationFailure> {
         self.repository.ok_or(OperationFailure::UnavailableNeeds)
@@ -131,7 +137,7 @@ impl PreparedContext {
     /// declares its scope.
     pub(super) fn graph(self) -> anyhow::Result<PreparedRead> {
         let read = self.read.ok_or(OperationFailure::UnavailableNeeds)?;
-        declared(&read.repository)?;
+        declared(&read.repository, &read.repository.store())?;
         Ok(read)
     }
     pub(super) const fn validate_kind(&self, kind: ContextKind) -> Result<(), OperationFailure> {
@@ -184,12 +190,13 @@ pub trait ContextResolver: Send + Sync {
 }
 /// The check of a scoped operation that the manifest declares the scope of
 /// `repository`. The manifest can change after the repository opened, so the
-/// check runs in the operation, before each read of the scope. A manifest that
-/// does not parse gives its own error, which the failure of the operation
-/// classifies as `invalid_state_file`. The error has the paths below the
-/// repository root, as the error of the operation has.
-fn declared(repository: &Repository) -> anyhow::Result<()> {
-    let manifest = repository.manifest().map_err(|error| {
+/// check runs in the operation, before each read of the scope. `store` reads
+/// the manifest: a store of `repository`, or the store that holds the section
+/// of the write. A manifest that does not parse gives its own error, which
+/// the failure of the operation classifies as `invalid_state_file`. The error
+/// has the paths below the repository root, as the error of the operation has.
+pub(super) fn declared(repository: &Repository, store: &StateStore) -> anyhow::Result<()> {
+    let manifest = store.manifest().map_err(|error| {
         crate::write_error::in_repository(repository.layout().root().as_std_path(), error)
     })?;
     if manifest
