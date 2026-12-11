@@ -31,12 +31,12 @@ fn unknown_scope() -> (Value, u16, String) {
 
 /// Runs `write` on a store with the default scope only, and returns its
 /// refusal. The stored state does not change.
-fn refused<R: std::fmt::Debug>(
-    write: impl FnOnce(&StateStore) -> anyhow::Result<R>,
-) -> (Value, u16, String) {
+fn refused<R>(write: impl FnOnce(&StateStore) -> anyhow::Result<R>) -> (Value, u16, String) {
     let (_root, storage, repository) = repository();
     let before = storage.read_view().unwrap();
-    let error = write(&repository.store()).unwrap_err();
+    let Err(error) = write(&repository.store()) else {
+        panic!("the write was not refused");
+    };
     assert_eq!(
         storage.read_view().unwrap(),
         before,
@@ -145,9 +145,9 @@ async fn refused_operation<O: Operation<Failure = OperationError<WriteError>>>(
         repository,
         requested_target: "selected".into(),
     });
-    let error = invoke_typed::<O>(context, input(request))
-        .await
-        .unwrap_err();
+    let Err(error) = invoke_typed::<O>(context, input(request)).await else {
+        panic!("the write was not refused");
+    };
     assert_eq!(
         storage.read_view().unwrap(),
         before,
