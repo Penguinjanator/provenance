@@ -9,6 +9,7 @@ mod discussion_port;
 mod dogfood;
 mod export;
 mod get_port;
+mod hooks;
 mod host;
 mod import;
 mod init;
@@ -55,7 +56,7 @@ impl RepositoryPort {
 }
 
 /// The adapter of the commands that set up a repository or a workspace: init,
-/// cargo init, and the skills commands. It holds the skills that the program bundles.
+/// cargo init, the skills commands, and hooks install. It holds the skills that the program bundles.
 #[derive(Clone, Copy, Debug)]
 pub struct SetupPort {
     skills: &'static [crate::skills::EmbeddedSkill],

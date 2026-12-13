@@ -20,6 +20,7 @@ pub use crate::dogfood::{
     TriageHandleInput, TriageListInput, TriageReopenInput,
 };
 pub use crate::export::ExportInput;
+pub use crate::hooks::HooksInstallInput;
 pub use crate::import::ImportInput;
 pub use crate::init::InitInput;
 pub use crate::merge_jsonl::MergeJsonlInput;
@@ -237,6 +238,7 @@ impl Command {
         Self::Workspace(WorkspaceCommand::SkillsList),
         Self::Workspace(WorkspaceCommand::SkillsShow),
         Self::Workspace(WorkspaceCommand::SkillsInstall),
+        Self::Workspace(WorkspaceCommand::HooksInstall),
         Self::Workspace(WorkspaceCommand::ReportRender),
         Self::Workspace(WorkspaceCommand::ReportBuild),
         Self::Dogfood(DogfoodCommand::Note),

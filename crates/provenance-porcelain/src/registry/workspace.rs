@@ -1,6 +1,7 @@
-//! Declarations of the commands that install skills and render reports.
+//! Declarations of the commands that install skills and hooks and render reports.
 
 use super::{json_format, Declaration, Field, Fields};
+use crate::hooks::HooksInstallInput;
 use crate::report::{ReportBuildInput, ReportRenderInput};
 use crate::skills::{SkillsInstallInput, SkillsListInput, SkillsShowInput};
 
@@ -10,6 +11,7 @@ pub enum WorkspaceCommand {
     SkillsList,
     SkillsShow,
     SkillsInstall,
+    HooksInstall,
     ReportRender,
     ReportBuild,
 }
@@ -25,6 +27,7 @@ macro_rules! schema_fn {
 schema_fn!(skills_list_schema, SkillsListInput);
 schema_fn!(skills_show_schema, SkillsShowInput);
 schema_fn!(skills_install_schema, SkillsInstallInput);
+schema_fn!(hooks_install_schema, HooksInstallInput);
 schema_fn!(report_render_schema, ReportRenderInput);
 schema_fn!(report_build_schema, ReportBuildInput);
 
@@ -40,6 +43,8 @@ const SKILLS_INSTALL_FIELDS: &[Field] = &[
     Field::switch("force"),
     JSON_FORMAT,
 ];
+
+const HOOKS_INSTALL_FIELDS: &[Field] = &[JSON_FORMAT];
 
 const REPORT_RENDER_FIELDS: &[Field] = &[
     Field::text("input")
@@ -84,6 +89,12 @@ pub(super) const fn declaration(command: WorkspaceCommand) -> Declaration {
             "skills install",
             "Install the bundled agent skills.",
             Fields::new(SKILLS_INSTALL_FIELDS, skills_install_schema),
+        ),
+        WorkspaceCommand::HooksInstall => Declaration::named(
+            "hooks install",
+            "Install the session start hooks that give the Provenance guidance to each new \
+             Claude Code and Codex session.",
+            Fields::new(HOOKS_INSTALL_FIELDS, hooks_install_schema),
         ),
         WorkspaceCommand::ReportRender => Declaration::named(
             "report render",

@@ -48,6 +48,8 @@ mod cli_guidance_scope_and_etag;
 mod cli_help;
 #[path = "../cli_help_guidance.rs"]
 mod cli_help_guidance;
+#[path = "../cli_hooks_install.rs"]
+mod cli_hooks_install;
 #[path = "../cli_init.rs"]
 mod cli_init;
 #[path = "../cli_init_long_path.rs"]
