@@ -157,7 +157,7 @@ fn section_commands(label: &str, repo: &Path, prefix: &str) -> Vec<String> {
     }
     for expected in [
         "--version",
-        "prime --quiet",
+        "prime",
         "check --quiet",
         "check --statement \"<statement>\" --format json",
     ] {

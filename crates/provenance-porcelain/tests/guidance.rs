@@ -10,8 +10,9 @@ use provenance_porcelain::registry::{
 
 /// Phrases that do not name a command, each with the start of the one line that holds
 /// it: the trace view of get, the claim of a Topic, the HTTP method of an API route, the
-/// file that import reads, the checks of validate, and the verb of dictionary import.
-const NOT_COMMANDS: [(&str, &str); 7] = [
+/// file that import reads, the checks of validate, the verb of dictionary import, and the
+/// verb "change" in the read section.
+const NOT_COMMANDS: [(&str, &str); 12] = [
     ("- get: ", "trace view"),
     ("- release: ", "Topic claim"),
     ("- api: ", "GET /rules"),
@@ -19,6 +20,11 @@ const NOT_COMMANDS: [(&str, &str); 7] = [
     ("- validate: ", "Check one"),
     ("- dictionary import: ", "Import the"),
     ("- report render: ", "pull request"),
+    ("## Read before ", "change"),
+    ("The graph tells why ", "change"),
+    ("- Before you change a file", "change"),
+    ("- Before you change a file", "Change"),
+    ("- When a test with ", "change"),
 ];
 
 /// The writes of the change command of the consumer in these tests, other than the
@@ -229,4 +235,69 @@ fn the_etag_sentence_needs_get_and_update() {
         1,
         "{get_and_update}"
     );
+}
+
+/// The guidance of a consumer that shows each command for which `shown` is true, with
+/// other names for search, get and trace: a read line uses the declaration names, as the
+/// opening sentences do.
+fn named_reads(shown: impl Fn(Command) -> bool) -> String {
+    let commands: Vec<(Shown, String)> = registry(declared(&shown))
+        .into_iter()
+        .map(|(command, name)| {
+            let name = match command {
+                Shown::Registry(Command::Search) => "find".to_owned(),
+                Shown::Registry(Command::Get) => "<id> get".to_owned(),
+                Shown::Registry(Command::Trace) => "<id> trace".to_owned(),
+                _ => name,
+            };
+            (command, name)
+        })
+        .collect();
+    guidance_for(&commands, &[], None).guidance
+}
+
+const BOUND_RULES: &str = "- Before you change a file, use search with its `file` and \
+                           `symbol` to find the Rules bound to it, and read each one with get.";
+const FAILED_TEST: &str = "read its Rule with get before you change the test.";
+const TRACE_RULE: &str =
+    "- Before you decide that a Rule is wrong, use trace to find where it came from.";
+
+/// Each read line names commands by their declaration names, and is in the guidance only
+/// when the consumer shows each command that it names.
+#[test]
+#[provenance_macros::verifies("rule_guidance_teaches_bound_rule_reads", examples)]
+#[provenance_macros::verifies("rule_guidance_teaches_rule_read_on_test_failure", examples)]
+#[provenance_macros::verifies("rule_guidance_teaches_trace_before_rule_change", examples)]
+fn each_read_line_follows_the_commands_that_it_names() {
+    let all = named_reads(|_| true);
+    for line in [BOUND_RULES, FAILED_TEST, TRACE_RULE] {
+        assert_eq!(all.matches(line).count(), 1, "{line}\n{all}");
+    }
+    let without_search = named_reads(|command| command != Command::Search);
+    assert!(!without_search.contains(BOUND_RULES), "{without_search}");
+    assert!(without_search.contains(FAILED_TEST), "{without_search}");
+    let without_trace = named_reads(|command| command != Command::Trace);
+    assert!(!without_trace.contains(TRACE_RULE), "{without_trace}");
+    assert!(without_trace.contains(BOUND_RULES), "{without_trace}");
+    let without_get = named_reads(|command| command != Command::Get);
+    assert!(
+        !without_get.contains("## Read before you change code"),
+        "{without_get}"
+    );
+}
+
+/// The read section comes after the opening sentence and before the record types and the
+/// actions.
+#[test]
+#[provenance_macros::verifies("rule_guidance_puts_reads_before_writes", examples)]
+fn the_read_section_comes_before_the_records_and_the_actions() {
+    let text = guidance();
+    let read = text.find("\n## Read before you change code\n").unwrap();
+    let records = text.find("\n## Records\n").unwrap();
+    let actions = text.find("\n## Actions\n").unwrap();
+    assert!(
+        text[..read].ends_with("rules that connect them to code.\n"),
+        "{text}"
+    );
+    assert!(read < records && records < actions, "{text}");
 }

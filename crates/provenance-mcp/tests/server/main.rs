@@ -65,6 +65,8 @@ mod mcp_instructions;
 mod mcp_manifest_fault;
 #[path = "../mcp_plumbing_names.rs"]
 mod mcp_plumbing_names;
+#[path = "../mcp_read_guidance.rs"]
+mod mcp_read_guidance;
 #[path = "../mcp_read_tools_do_not_write.rs"]
 mod mcp_read_tools_do_not_write;
 #[path = "../mcp_schema_dialect.rs"]

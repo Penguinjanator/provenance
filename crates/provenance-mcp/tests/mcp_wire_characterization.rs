@@ -144,6 +144,15 @@ fn check_host() -> StatementHost {
 /// record and Discussion write, and it has no notify port and no repository files.
 const INSTRUCTIONS: &str = "# Provenance\n\n\
 Provenance records requirements, decisions, and the rules that connect them to code.\n\n\
+## Read before you change code\n\n\
+The graph tells why the code is as it is. Read it to understand the system before you \
+change it.\n\
+- Before you change a file, use search with its `file` and `symbol` to find the Rules \
+bound to it, and read each one with get. An active Rule is an obligation that your change \
+keeps. Change the Rule only when you intend to change the obligation.\n\
+- When a test with a Verification binding (`#[verifies]`, `@provenance verification`) \
+fails, read its Rule with get before you change the test.\n\
+- Before you decide that a Rule is wrong, use trace to find where it came from.\n\n\
 ## Records\n\n\
 - Requirement: an obligation the system must satisfy. Requirements can refine other \
 Requirements.\n\

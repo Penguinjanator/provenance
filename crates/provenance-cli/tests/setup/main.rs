@@ -77,6 +77,8 @@ mod cli_init_typescript_support;
 mod cli_prime_first_steps;
 #[path = "../cli_prime_guidance.rs"]
 mod cli_prime_guidance;
+#[path = "../cli_prime_read_guidance.rs"]
+mod cli_prime_read_guidance;
 #[path = "../cli_remote_copy.rs"]
 mod cli_remote_copy;
 #[path = "../cli_remote_pull.rs"]
