@@ -175,7 +175,7 @@ function assertAgentInstructions(project) {
   for (const expected of [
     "provenance-grounded-writing",
     `${npmCommand} check --statement "<statement>" --format json`,
-    `${npmCommand} prime --quiet`,
+    `${npmCommand} prime`,
     "Write graph state only through the Provenance CLI or SDK",
     "Do not edit\n  `.provenance/state` by hand, with one exception",
     "ASD owns ASD-STE100. STEMG maintains it",

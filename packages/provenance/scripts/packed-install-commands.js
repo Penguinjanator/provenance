@@ -69,7 +69,7 @@ export function createPackedCommands({ temporary, isolatedCache }) {
   function verifyGeneratedCommandIgnoresStaleGlobal(cwd) {
     const staleGlobal = createStaleGlobal();
     const agents = readFileSync(join(cwd, "AGENTS.md"), "utf8");
-    assert.ok(agents.includes(`\`${npmCommand} prime --quiet\``), agents);
+    assert.ok(agents.includes(`\`${npmCommand} prime\``), agents);
     const check = runWritten(cwd, "check --repo . --format json", staleGlobal);
     assert.equal(check.status, 0, check.stderr);
     const categories = JSON.parse(check.stdout).categories;

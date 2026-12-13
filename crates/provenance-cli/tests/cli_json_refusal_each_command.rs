@@ -165,6 +165,7 @@ const OUTCOMES: &[(&str, &str)] = &[
     ),
     ("skills list --format json", ACCEPTED),
     ("skills install --format json", ACCEPTED),
+    ("hooks install --format json", ACCEPTED),
     (
         "report render --input damaged --format json",
         "operation_failed",
