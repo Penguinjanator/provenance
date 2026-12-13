@@ -20,16 +20,27 @@ const MATCHER: &str = "startup|clear|compact";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Harness {
     ClaudeCode,
+    Codex,
 }
 
 impl Harness {
     /// Each harness, in the order of the hook files.
-    pub const ALL: [Self; 1] = [Self::ClaudeCode];
+    pub const ALL: [Self; 2] = [Self::ClaudeCode, Self::Codex];
 
     /// The hook file of the harness, relative to the project, with `/` between the parts.
     pub const fn path(self) -> &'static str {
         match self {
             Self::ClaudeCode => ".claude/settings.json",
+            Self::Codex => ".codex/hooks.json",
+        }
+    }
+
+    /// What a person does after a change to the hook file, for the summary: Codex runs a
+    /// changed project hook only after the person trusts it.
+    pub const fn next_step(self) -> Option<&'static str> {
+        match self {
+            Self::ClaudeCode => None,
+            Self::Codex => Some("trust it in Codex with /hooks"),
         }
     }
 }
@@ -70,6 +81,7 @@ pub struct HookPlan {
 /// A hook file whose root, `hooks` or `SessionStart` value has the wrong JSON type is
 /// refused before any write.
 #[rule("rule_init_installs_claude_session_hook")]
+#[rule("rule_init_installs_codex_session_hook")]
 #[rule("rule_hook_install_keeps_user_settings")]
 #[rule("rule_hook_install_repeats_without_change")]
 #[rule("rule_hook_install_refuses_unreadable_settings")]

@@ -54,6 +54,23 @@ fn a_missing_settings_file_gets_the_hook() {
 }
 
 #[test]
+#[provenance_macros::verifies("rule_init_installs_codex_session_hook", examples)]
+fn a_missing_codex_hook_file_gets_the_same_hook() {
+    let directory = project(None);
+    let plan = plan_at(directory.path(), Some("provenance")).unwrap();
+    let harnesses: Vec<Harness> = plan.files.iter().map(|file| file.harness).collect();
+    assert_eq!(harnesses, [Harness::ClaudeCode, Harness::Codex]);
+    assert_eq!(plan.files[1].status, HookStatus::Added);
+    let mut journal = FileRollbackJournal::within(directory.path());
+    plan.apply_in(&mut journal).unwrap();
+    journal.commit().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join(".codex/hooks.json")).unwrap(),
+        ADDED
+    );
+}
+
+#[test]
 #[provenance_macros::verifies("rule_hook_install_keeps_user_settings", examples)]
 fn the_hook_keeps_each_user_key_and_hook_in_its_order() {
     let user = r#"{"zeta":1,"hooks":{"Stop":[],"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"echo hi"}]}]},"alpha":[1.5,true,null]}"#;

@@ -328,6 +328,10 @@ fn push_hooks(summary: &mut InitSummary, hooks: &crate::hooks::HookPlan) {
             crate::hooks::HookStatus::Added => "added the session start hook",
             crate::hooks::HookStatus::Updated => "updated the session start hook",
         };
+        let note = file
+            .harness
+            .next_step()
+            .map_or_else(|| note.to_owned(), |step| format!("{note}; {step}"));
         let path = file.harness.path();
         if file.is_new() {
             summary.push_new(path, note);
@@ -420,6 +424,7 @@ mod tests {
             ".provenance",
             ".agents",
             ".claude",
+            ".codex",
             "AGENTS.md",
             ".gitignore",
             ".gitattributes",
