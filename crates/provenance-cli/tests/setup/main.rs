@@ -60,6 +60,8 @@ mod cli_init_review_guidance;
 mod cli_init_reviewer;
 #[path = "../cli_init_scope_guidance.rs"]
 mod cli_init_scope_guidance;
+#[path = "../cli_init_session_hooks.rs"]
+mod cli_init_session_hooks;
 #[path = "../cli_init_skill_guidance.rs"]
 mod cli_init_skill_guidance;
 #[path = "../cli_init_state.rs"]

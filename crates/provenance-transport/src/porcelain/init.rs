@@ -56,6 +56,7 @@ pub(super) struct InitPlan {
     manifest: Manifest,
     planned: PlannedFiles,
     skills: crate::skills::InitSkillPlan,
+    hooks: crate::hooks::HookPlan,
     dictionary: crate::ste_onboarding::Plan,
     scope_ids: Vec<String>,
     reviewer_notice: Option<String>,
@@ -106,6 +107,7 @@ pub(super) fn prepare_init(path: &Utf8Path, options: InitOptions) -> anyhow::Res
     let manifest_bytes = format!("{}\n", serde_json::to_string_pretty(&manifest)?).into_bytes();
     let skills = crate::skills::plan_init_at(skills, path.as_std_path(), invocation.command())
         .context("failed to plan the bundled Provenance skills")?;
+    let hooks = crate::hooks::plan_at(path.as_std_path(), Some(invocation.command()))?;
     let guidance_scope = crate::onboarding::guidance_scope(path, scope.as_deref(), &manifest)?;
     let planned = PlannedFiles::plan(
         path,
@@ -129,6 +131,7 @@ pub(super) fn prepare_init(path: &Utf8Path, options: InitOptions) -> anyhow::Res
         manifest,
         planned,
         skills,
+        hooks,
         dictionary,
         scope_ids,
         reviewer_notice,
@@ -215,6 +218,7 @@ fn build_summary(
     scope_ids: &[String],
     planned: &PlannedFiles,
     skills: &InstallReport,
+    hooks: &crate::hooks::HookPlan,
     dictionary: &crate::ste_onboarding::Plan,
     driver_set: bool,
 ) -> Option<InitSummary> {
@@ -236,6 +240,7 @@ fn build_summary(
         && !gitattributes_changed
         && !driver_set
         && skills_unchanged
+        && hooks.is_unchanged()
         && dictionary_change.is_none()
     {
         return None;
@@ -272,6 +277,7 @@ fn build_summary(
             FileStatus::Removed => summary.push_changed(relative, "removed legacy file"),
         }
     }
+    push_hooks(&mut summary, hooks);
     if agents_changed {
         let note = if planned.agents_had_section {
             "updated the Provenance section"
@@ -312,6 +318,23 @@ fn build_summary(
         }
     }
     Some(summary)
+}
+
+/// Lists each hook file that the plan changes.
+fn push_hooks(summary: &mut InitSummary, hooks: &crate::hooks::HookPlan) {
+    for file in &hooks.files {
+        let note = match file.status {
+            crate::hooks::HookStatus::Unchanged => continue,
+            crate::hooks::HookStatus::Added => "added the session start hook",
+            crate::hooks::HookStatus::Updated => "updated the session start hook",
+        };
+        let path = file.harness.path();
+        if file.is_new() {
+            summary.push_new(path, note);
+        } else {
+            summary.push_changed(path, note);
+        }
+    }
 }
 
 /// Lists `path` as new when it did not exist before init, else as changed.
