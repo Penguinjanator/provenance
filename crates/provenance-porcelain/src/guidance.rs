@@ -218,8 +218,8 @@ pub fn guidance_for(
 
 /// The read section of an interface that shows `commands`: the read lines whose commands it
 /// shows, after the opening. With no such line, the section is empty. Like the opening
-/// sentences of the actions, a line names a command by its declaration name, so that the
-/// CLI and an MCP host give the same text before the actions.
+/// sentences of the actions, a line names a command by its declaration name, so that each
+/// consumer gives the same text before the actions.
 #[rule("rule_guidance_teaches_bound_rule_reads")]
 #[rule("rule_guidance_teaches_rule_read_on_test_failure")]
 #[rule("rule_guidance_teaches_trace_before_rule_change")]

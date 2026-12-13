@@ -180,7 +180,7 @@ fn merge(groups: &mut Vec<Value>, desired: Value) -> HookStatus {
         .map(|(at, _)| at)
         .collect();
     if let [only] = ours.as_slice() {
-        if groups[*only] == desired {
+        if same(&groups[*only], &desired) {
             return HookStatus::Unchanged;
         }
     }
@@ -207,6 +207,13 @@ fn merge(groups: &mut Vec<Value>, desired: Value) -> HookStatus {
     kept.insert(position, desired);
     *groups = kept;
     HookStatus::Updated
+}
+
+/// Whether two values are the same JSON value. The order of the members of an object does
+/// not count, so a user who orders the keys of the Provenance hook in another way gets no
+/// change.
+fn same(left: &Value, right: &Value) -> bool {
+    serde_json::to_value(left).ok() == serde_json::to_value(right).ok()
 }
 
 /// The group of the Provenance hook that runs `<command> prime`.

@@ -124,6 +124,16 @@ fn a_second_plan_changes_nothing() {
 }
 
 #[test]
+#[provenance_macros::verifies("rule_hook_install_repeats_without_change", examples)]
+fn a_hook_with_its_keys_in_another_order_is_unchanged() {
+    let user = r#"{"hooks":{"SessionStart":[{"hooks":[{"command":"provenance prime","type":"command"}],"matcher":"startup|clear|compact"}]}}"#;
+    let directory = project(Some(user));
+    let plan = plan_at(directory.path(), Some("provenance")).unwrap();
+    assert_eq!(plan.files[0].status, HookStatus::Unchanged);
+    assert_eq!(plan.files[0].after, user.as_bytes());
+}
+
+#[test]
 fn a_new_command_replaces_the_provenance_hook_in_its_place() {
     let user = r#"{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"provenance prime"},{"type":"command","command":"echo kept"}]},{"hooks":[{"type":"command","command":"echo last"}]}]}}"#;
     let directory = project(Some(user));

@@ -34,7 +34,7 @@ fn init(repo: &Path) -> Output {
 
 /// The stdout of the hook command `hook`, run by the shell in `repo`.
 fn run_hook(repo: &Path, hook: &str) -> String {
-    let mut command = if cfg!(windows) {
+    let command = if cfg!(windows) {
         let mut command = Command::new("cmd");
         command.arg("/C").arg(hook);
         command
@@ -59,7 +59,7 @@ fn json(repo: &Path, file: &str) -> Value {
     serde_json::from_slice(&std::fs::read(repo.join(file)).unwrap()).unwrap()
 }
 
-/// The commands of the SessionStart hooks of a settings value.
+/// The commands of the `SessionStart` hooks of a settings value.
 fn session_start_commands(settings: &Value) -> Vec<String> {
     settings["hooks"]["SessionStart"]
         .as_array()

@@ -52,14 +52,7 @@ fn prime_teaches_reads_before_the_records_and_the_writes() {
     );
     assert!(at(READ_LINES[2]) < at("\n## Records\n"), "{text}");
     let first_write = text
-        .lines()
-        .position(|line| line.starts_with("- <id> "))
-        .map(|line| {
-            text.lines()
-                .take(line)
-                .map(|line| line.len() + 1)
-                .sum::<usize>()
-        })
+        .find("\n- <id> ")
         .unwrap_or_else(|| panic!("prime gives no write line:\n{text}"));
     assert!(at("\n## Records\n") < first_write, "{text}");
 }
