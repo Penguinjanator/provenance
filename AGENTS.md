@@ -370,3 +370,116 @@ provenance dogfood note \
 `provenance dogfood report` aggregates the spool. The command exists only in
 dev builds (`--features dogfood`); if your binary lacks it, mention the pain
 point in your final message instead.
+
+## Provenance
+
+Requirements live in a Provenance graph. Plan changes with the graph and update
+it in the same change.
+
+- Use the `provenance-grounded-writing` skill before you write or change a
+  Requirement or Rule statement.
+- A Requirement or Rule description says how the product behaves, in the present
+  tense: its states, what changes them, what the person sees, and an example
+  only when it shows a case that the other sentences do not. History goes on the
+  record's thread. Unknowns go in a Question.
+- Before a graph write, run
+  `provenance check --statement "<statement>" --format json`. A clean report covers only the
+  ASD-STE100 Issue 9 checks that Provenance implements. It does not prove full
+  conformance.
+- Run `provenance --version` before the first graph write of a session. If the
+  command fails, or the binary is older than this guidance, update the binary
+  before you write records. An old binary can accept different flags and refuse
+  work that the current CLI allows. Do not change the graph to suit an old binary.
+  To update the native binary, run `cargo install provenance-cli --force`. In a
+  TypeScript project, update the `@quality-sh/provenance` development dependency
+  with the package manager.
+- Plan: `provenance prime`
+- New obligation: `provenance rule_<slug> create --type rule --scope default --requirement-id <req> --statement "<testable clause>"`
+- Connect the production code of a Rule to the Rule with a comment directly above
+  the function, in each language: `// @provenance rule: <rule_id>`, or
+  `# @provenance rule: <rule_id>` in Python. The comment adds no package to the
+  application. A comment does not move with its function, so keep the two together.
+- Connect a test to a Rule with `@provenance verification: <method>` above its
+  `@provenance rule: <rule_id>` line. A test can also use a helper from a development
+  dependency: `verifies("<rule_id>", "<method>")` from `@quality-sh/provenance/rules`
+  in TypeScript, or `#[verifies("<rule_id>", <method>)]` from `provenance-macros` under
+  `[dev-dependencies]` in Rust. The method is exhaustion, property, examples,
+  conformance, construction, or proof. For `construction`, put the comment directly
+  above the type, not above a test; `#[verifies]` on a type needs `provenance-macros`
+  under `[dependencies]`.
+- In Rust, `#[rule("<rule_id>")]` from `provenance-macros` is an option for production
+  code. It puts `provenance-macros` under `[dependencies]`. That crate is a procedural
+  macro: it runs at compile time and adds nothing to the binary.
+- Change a Requirement, Rule, or Resolution with a guarded record update.
+  A native create command opens its review submission. A content change opens a
+  review submission, unless a reviewer accepted that content.
+  Git supplies record history and change evidence. Proposal, Disposition, Withdrawal,
+  and Discussion records hold review state.
+- When a session starts to write records, start or reuse the review host:
+  `provenance review --repo . --repository-id local --scope default --detach --no-open`.
+  One host serves the repository and scope for all sessions. It keeps running after
+  the command returns, and later sessions reuse it, so leave it running. Give the
+  person the `review_url` it prints, as plain text in chat. The page follows records
+  as they land. A link works once and expires after 24 hours. Run the command
+  again for a new link.
+- After you create or change a record, run
+  `provenance <record-id> --scope default --review-link --format json` and give the
+  person `review_url` as plain text in chat, whether or not `opened` is true. In an app
+  that shows web pages, such as Claude Desktop or the Codex app, you can also run
+  `provenance <record-id> --scope default --review-link --no-open --format json` and
+  open `review_url` in the app. Opening the page is extra. Always give the link in chat
+  too. Never give the person a record ID.
+- The page is served on the machine that runs the host. If that is not the person's
+  machine, say so, and give the person this command to run on their own machine:
+  `provenance review --repo . --repository-id local --scope default --detach`.
+  It opens the page in their browser.
+- Before you hand off, read a Requirement and every record under it in order, as a
+  builder would: `provenance api requirements/<requirement-id>/document --scope default --format json`.
+- Before you update a record, read it with
+  `provenance <record-id> --scope default --format json` and give its `edit.etag`
+  unchanged to `--if-match`, for example
+  `provenance <requirement-id> update --scope default --if-match <etag> --description <text>`.
+  On MCP, read the record with `get` and give its `edit.etag` unchanged to `change` as
+  `if_match`.
+- Read the decision and review feedback with `provenance <record-id> --scope default --view review`.
+  Copy `review.edit.etag` unchanged to `--if-match` on the next guarded update.
+  If feedback is truncated, use the continuation commands in the review view.
+- Receive saved changes while you work with
+  `provenance <requirement-id> --scope default --view review --follow --format json`.
+  The command needs a running review host. It returns current state, not a delivery journal.
+  A reset or disconnect means notification continuity is unknown.
+- In Claude Code, run the follow command with the Monitor tool and `timeout_ms`
+  1800000. A watch ends at its deadline. Start the same command again after the
+  deadline notice, after a `disconnected` line, and when the session resumes.
+  The first line of each start is the full document.
+- In Codex, register the thread with
+  `provenance <requirement-id> --scope default --view review --notify codex --format json`.
+  The host must run outside the sandbox. It queues the full document into the
+  thread, then each saved change. Codex accepted a message when it is in the
+  thread queue. An idle session reads it at its next turn. To stop, run the same
+  command with `--notify off`.
+- A change of a Rule or a Requirement to active or archived opens a status
+  request. The status changes when a reviewer on the reviewer list accepts it with
+  `provenance api <rules|requirements>/<id>/submissions/<proposal_id>/decide --scope default --method post --input -`.
+  The result of the request names the request and this call.
+- A guarded update after a rejection opens a new submission unless a reviewer
+  accepted that content. Revise or withdraw a rejected candidate that no later
+  submission replaced. To end a pending review without a replacement, withdraw it.
+- A Question or Topic update needs the current etag. Read it with
+  `provenance <question_id> --scope default --format json` or
+  `provenance <topic_id> --scope default --format json` and pass
+  `edit.etag` unchanged as `--if-match`.
+- To drop a Question or Topic, archive it with its commit evidence. Archiving a
+  Topic also archives its Questions. Discussion history stays readable:
+  `printf '%s' '{"status":"archived","archived_in_commit":{"commit":"<full_commit_sha>"}}' | provenance api questions/<question_id> --method patch --header "If-Match: <etag>" --input - --scope default --format json`
+  `printf '%s' '{"status":"archived","archived_in_commit":{"commit":"<full_commit_sha>"}}' | provenance api topics/<topic_id> --method patch --header "If-Match: <etag>" --input - --scope default --format json`
+- Merge a pull request that archives records with a merge commit. A squash or
+  rebase merge drops the commit that the archive names.
+- Write graph state only through the Provenance CLI or SDK. Do not edit
+  `.provenance/state` by hand, with one exception: when a read or `check`
+  refuses review rows, do the repair step that the refusal gives, then commit.
+- Pre-commit: `provenance check --quiet`. It checks the graph, the statements, and
+  the Rule bindings. Commit graph updates with the code.
+- ASD owns ASD-STE100. STEMG maintains it. Use the official Issue 9 request page:
+  https://www.asd-ste100.org/STE_downloads.html#article02-2l. Provenance names
+  only its implemented checks and makes no compliance or endorsement claim.
