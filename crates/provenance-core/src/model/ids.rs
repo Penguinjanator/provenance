@@ -112,6 +112,7 @@ pub const RESERVED_RECORD_IDS: &[&str] = &[
     "graph",
     "health",
     "help",
+    "hooks",
     "impact",
     "import",
     "init",
