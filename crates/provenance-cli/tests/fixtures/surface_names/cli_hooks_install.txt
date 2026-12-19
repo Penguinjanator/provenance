@@ -1,0 +1,8 @@
+Install the session start hooks that give the Provenance guidance to each new Claude Code and Codex session.
+
+Usage: provenance hooks install [OPTIONS]
+
+Options:
+      --format <FORMAT>  [default: json] [possible values: json]
+      --quiet            Drop the advisory notes commands print alongside their output, such as the warning that this repository has no shaping skills installed
+  -h, --help             Print help

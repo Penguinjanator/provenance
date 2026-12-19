@@ -14,6 +14,7 @@ Commands:
   dictionary       Import and report the ASD-STE100 dictionary that the statement check uses.
   swarm-backtrace  Add the results of one swarm backtrace run to the graph as proposals.
   skills           List, show, and install the bundled agent skills.
+  hooks            Install the session start hooks of the agent harnesses.
   report           Make a deterministic report from a report envelope that has a version.
   review           Serve local review assets and authorized repository operations.
   mcp              Serve the MCP tools for one repository on standard input and output.

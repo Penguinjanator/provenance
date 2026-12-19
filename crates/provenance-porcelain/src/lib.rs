@@ -20,6 +20,7 @@ pub mod dogfood;
 pub mod export;
 pub mod get;
 pub mod guidance;
+pub mod hooks;
 pub mod import;
 pub mod init;
 pub mod materialize;

@@ -59,6 +59,7 @@ impl InitPlan {
         write_manifest: impl FnOnce(&mut FileRollbackJournal, &[u8]) -> anyhow::Result<()>,
     ) -> anyhow::Result<InitEnding> {
         self.skills.recheck()?;
+        self.hooks.recheck()?;
         self.planned
             .agents_before
             .recheck(self.path.join("AGENTS.md").as_std_path())?;
@@ -72,6 +73,7 @@ impl InitPlan {
         let mut rollback = FileRollbackJournal::within(self.path.as_std_path());
         let result = (|| -> anyhow::Result<InstallReport> {
             let skills = self.skills.apply_in(&mut rollback)?;
+            self.hooks.apply_in(&mut rollback)?;
             let agents_path = self.path.join("AGENTS.md");
             if self.planned.agents_before.bytes() != Some(self.planned.agents_bytes.as_slice()) {
                 rollback.replace(
@@ -130,6 +132,7 @@ impl InitPlan {
             &self.scope_ids,
             &self.planned,
             &skills,
+            &self.hooks,
             &self.dictionary,
             driver_set,
         )

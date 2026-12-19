@@ -48,6 +48,8 @@ mod cli_guidance_scope_and_etag;
 mod cli_help;
 #[path = "../cli_help_guidance.rs"]
 mod cli_help_guidance;
+#[path = "../cli_hooks_install.rs"]
+mod cli_hooks_install;
 #[path = "../cli_init.rs"]
 mod cli_init;
 #[path = "../cli_init_long_path.rs"]
@@ -60,6 +62,8 @@ mod cli_init_review_guidance;
 mod cli_init_reviewer;
 #[path = "../cli_init_scope_guidance.rs"]
 mod cli_init_scope_guidance;
+#[path = "../cli_init_session_hooks.rs"]
+mod cli_init_session_hooks;
 #[path = "../cli_init_skill_guidance.rs"]
 mod cli_init_skill_guidance;
 #[path = "../cli_init_state.rs"]
@@ -77,6 +81,8 @@ mod cli_init_typescript_support;
 mod cli_prime_first_steps;
 #[path = "../cli_prime_guidance.rs"]
 mod cli_prime_guidance;
+#[path = "../cli_prime_read_guidance.rs"]
+mod cli_prime_read_guidance;
 #[path = "../cli_remote_copy.rs"]
 mod cli_remote_copy;
 #[path = "../cli_remote_pull.rs"]

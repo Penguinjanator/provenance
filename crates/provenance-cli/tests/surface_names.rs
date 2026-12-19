@@ -52,6 +52,7 @@ const HELP: &[(&str, &[&str])] = &[
     ("skills_list", &["skills", "list"]),
     ("skills_show", &["skills", "show"]),
     ("skills_install", &["skills", "install"]),
+    ("hooks_install", &["hooks", "install"]),
     ("report_render", &["report", "render"]),
     ("report_build", &["report", "build"]),
     ("review", &["review"]),

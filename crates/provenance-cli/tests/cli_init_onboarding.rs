@@ -400,6 +400,18 @@ fn init_does_not_claim_a_blockquoted_provenance_heading() {
     assert!(agents.starts_with(existing));
     assert_eq!(managed_heading_count(&agents), 1);
 }
+/// Prime prints no advisory notes, so the AGENTS.md section runs it with no flag.
+#[test]
+#[verifies("rule_onboarding_runs_prime_without_ignored_flags", examples)]
+fn the_agents_section_runs_prime_with_no_flag() {
+    let temporary = tempfile::tempdir().unwrap();
+    let repo = temporary.path().join("repo");
+    init(&repo).success();
+    let agents = read_agents(&repo);
+    assert!(agents.contains("- Plan: `provenance prime`\n"), "{agents}");
+    assert!(!agents.contains("prime --"), "{agents}");
+}
+
 fn init(repo: &Path) -> assert_cmd::assert::Assert {
     dictionary_support::init_command(repo, &[]).assert()
 }

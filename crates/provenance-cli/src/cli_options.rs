@@ -74,6 +74,10 @@ pub const GROUP_DESCRIPTIONS: &[(&str, &str)] = &[
         "List, show, and install the bundled agent skills.",
     ),
     (
+        "hooks",
+        "Install the session start hooks of the agent harnesses.",
+    ),
+    (
         "report",
         "Make a deterministic report from a report envelope that has a version.",
     ),

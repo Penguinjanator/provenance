@@ -26,7 +26,7 @@ it in the same change.
   To update the native binary, run `cargo install provenance-cli --force`. In a
   TypeScript project, update the `@quality-sh/provenance` development dependency
   with the package manager.{skill_command_note}
-- Plan: `{command} prime --quiet`
+- Plan: `{command} prime`
 - New obligation: `{command} rule_<slug> create --type rule --scope {selected_scope} --requirement-id <req> --statement "<testable clause>"`
 - Connect the production code of a Rule to the Rule with a comment directly above
   the function, in each language: `// @provenance rule: <rule_id>`, or
@@ -263,6 +263,7 @@ pub fn project(existing: &[u8], invocation: &Invocation, scope: &str) -> anyhow:
 #[rule("rule_init_guidance_background_review_host")]
 #[rule("rule_init_follow_monitor_guidance")]
 #[rule("rule_init_production_binding_comment")]
+#[rule("rule_onboarding_runs_prime_without_ignored_flags")]
 fn instructions(invocation: &Invocation, scope: &str) -> String {
     INSTRUCTIONS
         .replace("{skill_command_note}", &invocation.skill_command_note())

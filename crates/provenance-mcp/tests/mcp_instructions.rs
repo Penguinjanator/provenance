@@ -11,10 +11,24 @@ use provenance_store::operations::catalog::{self, Operation as _};
 use provenance_transport::{repository::RepoContext, StatementHost};
 use rmcp::model::Tool;
 
-/// The domain text before the action lines.
-const DOMAIN: &str = "# Provenance\n\n\
-Provenance records requirements, decisions, and the rules that connect them to code.\n\n\
-## Records\n\n\
+/// The opening of the instructions, before the read section.
+const INTRODUCTION: &str = "# Provenance\n\n\
+Provenance records requirements, decisions, and the rules that connect them to code.\n\n";
+
+/// The read section: its opening, and its lines in their order.
+const READ_OPENING: &str = "## Read before you change code\n\n\
+The graph tells why the code is as it is. Read it to understand the system before you change it.\n";
+const READ_BOUND_RULES: &str = "- Before you change a file, use search with its `file` and \
+`symbol` to find the Rules bound to it, and read each one with get. An active Rule is an \
+obligation that your change keeps. Change the Rule only when you intend to change the \
+obligation.";
+const READ_FAILED_TEST: &str = "- When a test with a Verification binding (`#[verifies]`, \
+`@provenance verification`) fails, read its Rule with get before you change the test.";
+const READ_TRACE: &str =
+    "- Before you decide that a Rule is wrong, use trace to find where it came from.";
+
+/// The domain text after the read section and before the action lines.
+const RECORDS: &str = "## Records\n\n\
 - Requirement: an obligation the system must satisfy. Requirements can refine other Requirements.\n\
 - Rule: an identified atomic behavioural obligation that refines one or more Requirements. A Rule can exist before code or verification.\n\
 - Resolution: a recorded decision that removes ambiguity. A Resolution can produce a Rule when it establishes a precise obligation.\n\
@@ -104,7 +118,7 @@ const FIRST_CALLS: &str = "call search with {\"text\":\"<text>\"}, then get with
 /// `edit.etag` sentence when the lines hold get and update, the access sentence, the command
 /// lines, and the words before the first calls when `first_steps` is true.
 fn expected(opening: &[&str], lines: &[&str], first_steps: bool) -> String {
-    let mut text = DOMAIN.to_owned();
+    let mut text = INTRODUCTION.to_owned() + &read_section(lines) + RECORDS;
     if !opening.is_empty() {
         text = text + &opening.join(" ") + "\n";
     }
@@ -116,6 +130,24 @@ fn expected(opening: &[&str], lines: &[&str], first_steps: bool) -> String {
         text += BEFORE_FIRST_CALLS;
     }
     text
+}
+
+/// The read section of a host with the command lines `lines`: each read line whose commands
+/// have a line, after the read opening; no section when no read line is shown.
+fn read_section(lines: &[&str]) -> String {
+    let get = lines.contains(&GET);
+    let read: Vec<&str> = [
+        (get && lines.contains(&SEARCH), READ_BOUND_RULES),
+        (get, READ_FAILED_TEST),
+        (get && lines.contains(&TRACE), READ_TRACE),
+    ]
+    .into_iter()
+    .filter_map(|(shown, line)| shown.then_some(line))
+    .collect();
+    if read.is_empty() {
+        return String::new();
+    }
+    format!("{READ_OPENING}{}\n\n", read.join("\n"))
 }
 
 /// The listed tools and the instructions of one served host.

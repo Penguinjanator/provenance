@@ -38,6 +38,8 @@ mod gitattributes;
 #[cfg_attr(not(feature = "host"), allow(dead_code))]
 mod gitignore;
 #[cfg(feature = "host")]
+mod hooks;
+#[cfg(feature = "host")]
 mod http;
 #[cfg_attr(not(feature = "host"), allow(dead_code))]
 mod init_summary;

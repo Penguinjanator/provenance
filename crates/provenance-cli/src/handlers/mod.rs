@@ -5,9 +5,9 @@ use provenance_porcelain::export::Document;
 use provenance_porcelain::init::InitReport;
 use provenance_porcelain::registry::{
     self, CargoInitInput, DictionaryImportInput, DictionaryStatusInput, ExportInput, GraphCommand,
-    ImportInput, InitInput, MergeJsonlInput, PullInput, ReportBuildInput, ReportRenderInput,
-    RepositoryCommand, SchemaShowInput, SkillsInstallInput, SkillsListInput, SkillsShowInput,
-    SwarmBacktraceLandInput, ValidateInput, WorkspaceCommand,
+    HooksInstallInput, ImportInput, InitInput, MergeJsonlInput, PullInput, ReportBuildInput,
+    ReportRenderInput, RepositoryCommand, SchemaShowInput, SkillsInstallInput, SkillsListInput,
+    SkillsShowInput, SwarmBacktraceLandInput, ValidateInput, WorkspaceCommand,
 };
 use provenance_porcelain::Porcelain;
 use provenance_transport::porcelain::{ArtifactPort, RepositoryPort, SetupPort};
@@ -275,6 +275,7 @@ pub(super) enum WorkspaceInput {
     SkillsList(SkillsListInput),
     SkillsShow(SkillsShowInput),
     SkillsInstall(SkillsInstallInput),
+    HooksInstall(HooksInstallInput),
     ReportRender(ReportRenderInput),
     ReportBuild(ReportBuildInput, BoundContext),
 }
@@ -302,6 +303,7 @@ impl WorkspaceInput {
             WorkspaceCommand::SkillsList => read!(SkillsList),
             WorkspaceCommand::SkillsShow => read!(SkillsShow),
             WorkspaceCommand::SkillsInstall => read!(SkillsInstall),
+            WorkspaceCommand::HooksInstall => read!(HooksInstall),
             WorkspaceCommand::ReportRender => read!(ReportRender),
             WorkspaceCommand::ReportBuild => read!(ReportBuild, bound),
         })
@@ -323,6 +325,10 @@ pub(super) async fn workspace_command(input: WorkspaceInput) -> anyhow::Result<(
         WorkspaceInput::SkillsInstall(input) => {
             flag_value(&input.format, JsonFormat::from_flag)?;
             output::print_json(&setup().skills_install(input).await?)
+        }
+        WorkspaceInput::HooksInstall(input) => {
+            flag_value(&input.format, JsonFormat::from_flag)?;
+            output::print_json(&setup().hooks_install(input).await?)
         }
         WorkspaceInput::ReportRender(input) => {
             let to_file = input.output.is_some();

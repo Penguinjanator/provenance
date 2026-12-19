@@ -13,10 +13,45 @@ pub struct Guidance {
     pub guidance: String,
 }
 
-/// The domain text before the action lines.
-const DOMAIN: &str = "# Provenance\n\n\
-Provenance records requirements, decisions, and the rules that connect them to code.\n\n\
-## Records\n\n\
+/// The opening of the guidance, before the read section.
+const INTRODUCTION: &str = "# Provenance\n\n\
+Provenance records requirements, decisions, and the rules that connect them to code.\n\n";
+
+/// The heading and the first sentences of the read section, which name no command.
+const READ_OPENING: &str = "## Read before you change code\n\n\
+The graph tells why the code is as it is. Read it to understand the system before you change it.\n";
+
+/// A line of the read section: its text, where `{search}`, `{get}` and `{trace}` stand for
+/// the declaration names of those commands, and the commands that it names.
+struct ReadLine {
+    text: &'static str,
+    commands: &'static [Command],
+}
+
+/// The lines of the read section, in their order.
+const READ_LINES: &[ReadLine] = &[
+    ReadLine {
+        text: "- Before you change a file, use {search} with its `file` and `symbol` to find \
+               the Rules bound to it, and read each one with {get}. An active Rule is an \
+               obligation that your change keeps. Change the Rule only when you intend to \
+               change the obligation.",
+        commands: &[Command::Search, Command::Get],
+    },
+    ReadLine {
+        text: "- When a test with a Verification binding (`#[verifies]`, \
+               `@provenance verification`) fails, read its Rule with {get} before you change \
+               the test.",
+        commands: &[Command::Get],
+    },
+    ReadLine {
+        text: "- Before you decide that a Rule is wrong, use {trace} to find where it came from.",
+        // The trace line of the actions names get, so the two go together here too.
+        commands: &[Command::Trace, Command::Get],
+    },
+];
+
+/// The domain text after the read section and before the action lines.
+const RECORDS: &str = "## Records\n\n\
 - Requirement: an obligation the system must satisfy. Requirements can refine other Requirements.\n\
 - Rule: an identified atomic behavioural obligation that refines one or more Requirements. A Rule can exist before code or verification.\n\
 - Resolution: a recorded decision that removes ambiguity. A Resolution can produce a Rule when it establishes a precise obligation.\n\
@@ -129,6 +164,7 @@ impl Shown {
 /// Produce the guidance of an interface: a line for each command that it shows, with its
 /// name there and its description, and a change line that names `writes` and `notify`.
 #[rule("rule_guidance_names_accepted_commands")]
+#[rule("rule_prime_fits_session_context")]
 pub fn guidance_for(
     commands: &[(Shown, String)],
     writes: &[(Command, String)],
@@ -139,7 +175,9 @@ pub fn guidance_for(
             .iter()
             .any(|(other, _)| matches!(other, Shown::Registry(other) if *other == command))
     };
-    let mut text = String::from(DOMAIN);
+    let mut text = String::from(INTRODUCTION);
+    text.push_str(&read_section(commands));
+    text.push_str(RECORDS);
     let opening: Vec<String> = [
         (!first_steps(shown).is_empty()).then(|| SEARCH_THEN_GET.to_owned()),
         create_sentence(shown),
@@ -176,6 +214,46 @@ pub fn guidance_for(
     }
     text.truncate(text.trim_end().len());
     Guidance { guidance: text }
+}
+
+/// The read section of an interface that shows `commands`: the read lines whose commands it
+/// shows, after the opening. With no such line, the section is empty. Like the opening
+/// sentences of the actions, a line names a command by its declaration name, so that each
+/// consumer gives the same text before the actions.
+#[rule("rule_guidance_teaches_bound_rule_reads")]
+#[rule("rule_guidance_teaches_rule_read_on_test_failure")]
+#[rule("rule_guidance_teaches_trace_before_rule_change")]
+#[rule("rule_guidance_puts_reads_before_writes")]
+fn read_section(commands: &[(Shown, String)]) -> String {
+    let name = |command: Command| {
+        commands
+            .iter()
+            .any(|(shown, _)| matches!(shown, Shown::Registry(other) if *other == command))
+            .then(|| command.declaration().name)
+    };
+    let lines: Vec<String> = READ_LINES
+        .iter()
+        .filter(|line| line.commands.iter().all(|command| name(*command).is_some()))
+        .map(|line| {
+            [
+                ("{search}", Command::Search),
+                ("{get}", Command::Get),
+                ("{trace}", Command::Trace),
+            ]
+            .into_iter()
+            .fold(
+                line.text.to_owned(),
+                |text, (placeholder, command)| match name(command) {
+                    Some(name) => text.replace(placeholder, name),
+                    None => text,
+                },
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("{READ_OPENING}{}\n\n", lines.join("\n"))
 }
 
 /// The first steps of an interface that shows each command for which `shown` is true.

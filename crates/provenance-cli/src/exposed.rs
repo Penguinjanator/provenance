@@ -45,6 +45,7 @@ pub const EXPOSED: &[Command] = &[
     Command::Workspace(WorkspaceCommand::SkillsList),
     Command::Workspace(WorkspaceCommand::SkillsShow),
     Command::Workspace(WorkspaceCommand::SkillsInstall),
+    Command::Workspace(WorkspaceCommand::HooksInstall),
     Command::Workspace(WorkspaceCommand::ReportRender),
     Command::Workspace(WorkspaceCommand::ReportBuild),
     #[cfg(feature = "dogfood")]
