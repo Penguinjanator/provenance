@@ -105,6 +105,9 @@ pub fn technical_name_spans(
             let listed = names
                 .iter()
                 .filter(|name| name_matches(&words[position..], name))
+                .filter(|name| {
+                    name.len() > 1 || !crate::technical::wrong_role(&name[0], &words, position)
+                })
                 .map(Vec::len)
                 .max()
                 .unwrap_or(0);
@@ -122,9 +125,6 @@ pub fn technical_name_spans(
 
 fn name_matches(tokens: &[&str], words: &[String]) -> bool {
     if words.len() > tokens.len() {
-        return false;
-    }
-    if words.len() == 1 && crate::technical::wrong_role(&words[0], tokens) {
         return false;
     }
     words.iter().enumerate().all(|(offset, word)| {

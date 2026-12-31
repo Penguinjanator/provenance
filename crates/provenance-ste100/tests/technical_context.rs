@@ -10,9 +10,10 @@ fn dictionary() -> DictionaryImport {
     for (class, words) in [
         (PartOfSpeech::Noun, "backup program application option base"),
         (PartOfSpeech::Adjective, "main prompt"),
+        (PartOfSpeech::Conjunction, "provided"),
         (
             PartOfSpeech::Verb,
-            "file filter enter search log key save delete click drag drop press copy store enable clear minimize run list bzorple",
+            "file filter enter search log key save delete click drag drop press copy store enable clear minimize run list modify bzorple",
         ),
     ] {
         entries.extend(words.split_whitespace().map(|word| DictionaryEntry {
@@ -33,6 +34,39 @@ fn dictionary() -> DictionaryImport {
             extractor_version: "test".into(),
         },
         entries,
+    }
+}
+
+#[test]
+#[verifies("rule_ste_technical_context", examples)]
+fn a_modifier_or_a_transitive_verb_can_identify_the_noun() {
+    for text in [
+        "Show hidden files.",
+        "Use in-file replacement.",
+        "Replace the air filter.",
+        "Air filters stop dust.",
+    ] {
+        assert_eq!(rejected(text, &[]), Vec::<&str>::new(), "{text}");
+    }
+    assert_eq!(rejected("Use the provided filter.", &[]), ["provided"]);
+    assert_eq!(rejected("It modifies files.", &[]), ["modifies"]);
+    assert_eq!(rejected("It modifies hidden files.", &[]), ["modifies"]);
+    assert_eq!(rejected("Use in-file complaints.", &[]), ["file"]);
+}
+
+#[test]
+#[verifies("rule_ste_technical_context", examples)]
+fn a_bare_project_noun_does_not_allow_an_ordinary_action() {
+    for names in [vec![], vec!["file".into(), "filter".into()]] {
+        for (text, word) in [
+            ("File complaints.", "File"),
+            ("You must file complaints.", "file"),
+            ("It is necessary to file complaints.", "file"),
+            ("Filter the oil.", "Filter"),
+            ("It is necessary to filter the oil.", "filter"),
+        ] {
+            assert_eq!(rejected(text, &names), [word], "{text}");
+        }
     }
 }
 

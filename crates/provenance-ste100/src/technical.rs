@@ -26,12 +26,23 @@ pub fn term_length(words: &[&str], position: usize) -> usize {
     usize::from(noun(before, word, after) || process(before, word, after))
 }
 
-// A bare project name cannot settle these homographs when a direct
-// object follows. In that case the computer process must match above.
-pub fn wrong_role(name: &str, tokens: &[&str]) -> bool {
-    (name == "file" && matches!(tokens[0], "filing" | "filed"))
-        || (matches!(name, "file" | "enter" | "filter")
-            && tokens.get(1).is_some_and(|next| determiner(next)))
+// A project noun cannot authorize an action. A direct object can start
+// with a determiner or a bare plural, as in "File complaints".
+pub fn wrong_role(name: &str, words: &[&str], position: usize) -> bool {
+    let word = words[position];
+    if name == "file" && matches!(word, "filing" | "filed") {
+        return true;
+    }
+    let Some(next) = words.get(position + 1) else {
+        return false;
+    };
+    let verb_position = position == 0
+        || matches!(
+            words[position - 1],
+            "to" | "must" | "can" | "will" | "should" | "not"
+        );
+    matches!(name, "file" | "enter" | "filter")
+        && (determiner(next) || (verb_position && word == name && next.ends_with('s')))
 }
 
 fn determiner(word: &str) -> bool {
@@ -77,16 +88,27 @@ fn compound(modifier: &str, head: &str) -> bool {
             "remote",
             "binary",
             "archive",
+            "hidden",
             "saved",
             "selected",
         ]
         .contains(&modifier),
         "filter" => matches!(
             modifier,
-            "jq" | "search" | "query" | "data" | "input" | "output" | "text" | "date" | "status"
+            "jq" | "search"
+                | "query"
+                | "data"
+                | "input"
+                | "output"
+                | "text"
+                | "date"
+                | "status"
+                | "air"
         ),
         "name" => matches!(modifier, "file" | "user"),
-        "path" | "format" | "extension" | "size" | "type" | "system" => modifier == "file",
+        "path" | "format" | "extension" | "size" | "type" | "system" | "replacement" => {
+            modifier == "file"
+        }
         "engine" | "box" | "field" | "result" | "query" | "term" | "bar" => modifier == "search",
         "key" => [
             "enter", "return", "shift", "escape", "delete", "tab", "control", "arrow", "api",
@@ -113,26 +135,9 @@ fn noun(before: &[&str], word: &str, after: &[&str]) -> bool {
         "file" | "filter" => {
             !determiner(next)
                 && (noun_cue
+                    || matches!(before, [.., det, "provided" | "specified" | "selected" | "given"] if determiner(det))
                     || matches!(prior, "that" | "two" | "three" | "multiple" | "several")
-                    || [
-                        "open",
-                        "read",
-                        "write",
-                        "save",
-                        "delete",
-                        "copy",
-                        "select",
-                        "apply",
-                        "use",
-                        "create",
-                        "store",
-                        "load",
-                        "filter",
-                        "filters",
-                        "filtered",
-                        "filtering",
-                    ]
-                    .contains(&prior)
+                    || takes_file_or_filter(prior)
                     || [
                         "is", "are", "was", "were", "contains", "contain", "has", "have", "can",
                         "must",
@@ -179,6 +184,17 @@ fn noun(before: &[&str], word: &str, after: &[&str]) -> bool {
         "base" => noun_cue && matches!(after, ["of", "the" | "a", "triangle", ..]),
         _ => false,
     }
+}
+
+fn takes_file_or_filter(word: &str) -> bool {
+    const ACTIONS: &[&str] = &[
+        "open", "read", "write", "save", "delete", "copy", "select", "apply", "use", "create",
+        "store", "load", "filter", "modify",
+    ];
+    ACTIONS.contains(&word)
+        || inflection::base_candidates(word)
+            .iter()
+            .any(|(base, ending)| *ending != Inflection::Plural && ACTIONS.contains(&base.as_str()))
 }
 
 // A past participle can follow its object in a passive clause or precede

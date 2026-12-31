@@ -636,8 +636,12 @@ action. For example, a jq filter is a noun. In `Filter the results by date.`,
 the results are the data that the action changes. A password is input in
 `Enter your password.` An area is not input in `Enter the engine test area.`
 
+The check also recognizes parts such as an air filter. A modifier can
+identify the noun without getting an exception itself. For example, the
+check still examines `provided` in `the provided filter`.
+
 These patterns implement part of ASD-STE100 Issue 9, Rules 1.1, 1.5
-(category 19), 1.6, 1.12 (categories 2a and 2b) and 1.13. They do not
+(categories 1 and 19), 1.6, 1.12 (categories 2a and 2b) and 1.13. They do not
 identify every technical use or check all meanings. Check the terminology
 of the subject field or organization (Rule 1.8). The project dictionary
 reference can specify additional `technical_names`. Prefer a complete term
