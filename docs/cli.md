@@ -621,3 +621,25 @@ provenance dictionary status
 
 Cache the machine data directory in CI. A strict statement check fails when the
 repository declares a dictionary but the selected index is unavailable.
+
+### Technical terms in statement checks
+
+`provenance check --statement` and statement writes use the same Rule 1.1
+check as `provenance_ste100::check_descriptive_with_dictionary`. A dictionary
+entry can be unapproved for general use and still be part of a technical term.
+For example, `file` is a noun in `Open the files.` and a verb in
+`File a complaint.` Only the second use gives a finding.
+
+The check recognizes a limited set of noun phrases and computer processes.
+It uses nearby words to identify the part of speech and the object of an
+action. For example, a jq filter is a noun. In `Filter the results by date.`,
+the results are the data that the action changes. A password is input in
+`Enter your password.` An area is not input in `Enter the engine test area.`
+
+These patterns implement part of ASD-STE100 Issue 9, Rules 1.1, 1.5
+(category 19), 1.6, 1.12 (categories 2a and 2b) and 1.13. They do not
+identify every technical use or check all meanings. Check the terminology
+of the subject field or organization (Rule 1.8). The project dictionary
+reference can specify additional `technical_names`. Prefer a complete term
+to a single word with many meanings. The library function `classify_vocabulary`
+reports dictionary membership before the technical exceptions apply.

@@ -73,7 +73,11 @@ pub fn classify(
 /// word also matches its regular inflections: the plural of a technical noun
 /// and the regular verb forms of a technical verb.
 #[rule("rule_ste_technical_names_accepted")]
-pub fn technical_name_spans(text: &str, technical_names: &[String]) -> Vec<Span> {
+pub fn technical_name_spans(
+    text: &str,
+    protected: &ProtectedSpans,
+    technical_names: &[String],
+) -> Vec<Span> {
     let names: Vec<Vec<String>> = technical_names
         .iter()
         .map(|name| {
@@ -86,12 +90,29 @@ pub fn technical_name_spans(text: &str, technical_names: &[String]) -> Vec<Span>
         .collect();
     let tokens = scan_tokens(text);
     let mut spans = Vec::new();
-    for (position, token) in tokens.iter().enumerate() {
-        for words in &names {
-            if name_matches(text, &tokens, position, words) {
+    let excluded = |token: &Token| token.identifier || protected.protects(token.start, token.end);
+    for group in tokens.chunk_by(|left, right| {
+        !excluded(left)
+            && !excluded(right)
+            && text[left.end..right.start].chars().all(char::is_whitespace)
+    }) {
+        if excluded(&group[0]) {
+            continue;
+        }
+        let words: Vec<_> = group.iter().map(|token| token.folded.as_str()).collect();
+        for (position, token) in group.iter().enumerate() {
+            let length = crate::technical::term_length(&words, position);
+            let listed = names
+                .iter()
+                .filter(|name| name_matches(&words[position..], name))
+                .map(Vec::len)
+                .max()
+                .unwrap_or(0);
+            let length = length.max(listed);
+            if length > 0 {
                 spans.push(Span {
                     start: token.start,
-                    end: tokens[position + words.len() - 1].end,
+                    end: group[position + length - 1].end,
                 });
             }
         }
@@ -99,24 +120,22 @@ pub fn technical_name_spans(text: &str, technical_names: &[String]) -> Vec<Span>
     spans
 }
 
-fn name_matches(text: &str, tokens: &[Token], position: usize, words: &[String]) -> bool {
-    if position + words.len() > tokens.len() {
+fn name_matches(tokens: &[&str], words: &[String]) -> bool {
+    if words.len() > tokens.len() {
+        return false;
+    }
+    if words.len() == 1 && crate::technical::wrong_role(&words[0], tokens) {
         return false;
     }
     words.iter().enumerate().all(|(offset, word)| {
-        let token = &tokens[position + offset];
+        let token = tokens[offset];
         let last = offset + 1 == words.len();
-        let folded_matches = token.folded == *word
+        token == word
             || (last
-                && (token.folded.strip_suffix("\u{27}s") == Some(word.as_str())
-                    || inflection::base_candidates(&token.folded)
+                && (token.strip_suffix("\u{27}s") == Some(word.as_str())
+                    || inflection::base_candidates(token)
                         .iter()
-                        .any(|(base, _)| base == word)));
-        let gap_is_space = offset == 0
-            || text[tokens[position + offset - 1].end..token.start]
-                .chars()
-                .all(char::is_whitespace);
-        folded_matches && gap_is_space
+                        .any(|(base, _)| base == word)))
     })
 }
 

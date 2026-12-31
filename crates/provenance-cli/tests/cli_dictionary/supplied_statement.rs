@@ -65,6 +65,23 @@ fn statements_category(report: &Value) -> &Value {
 }
 
 #[test]
+#[verifies("rule_ste_technical_context", examples)]
+fn technical_context_applies_to_preflight_and_writes() {
+    let (_scratch, repo, index_directory) = setup(true);
+    let clean = "Open the files. Enter your password. Filter the results by date.";
+    let mixed = format!("{clean} File a complaint.");
+    let output = check(&repo, &index_directory, &mixed, &["--format", "json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report = check_report(&output);
+    let findings = statements_category(&report)["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{report}");
+    assert_eq!(findings[0]["detail"]["rule"], "1.1");
+    assert_eq!(findings[0]["detail"]["span"]["start"], clean.len() + 1);
+    let write = create_requirement(&repo, &index_directory, "req_files", clean);
+    assert!(write.status.success(), "{write:?}");
+}
+
+#[test]
 #[verifies("rule_porcelain_check_supplied_statement", examples)]
 fn an_unapproved_word_gives_a_rule_one_one_finding_with_the_ste100_detail() {
     let (_scratch, repo, index_directory) = setup(true);

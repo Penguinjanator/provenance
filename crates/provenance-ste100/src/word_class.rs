@@ -24,13 +24,13 @@ impl WordClass {
 
 /// Articles and determiners. A noun can follow each of them, and a verb can
 /// take a noun phrase that starts with one of them.
-const DETERMINERS: &[&str] = &[
+pub const DETERMINERS: &[&str] = &[
     "a", "an", "the", "this", "these", "those", "each", "every", "any", "some", "no", "all", "my",
     "your", "his", "its", "our", "their",
 ];
 
 /// Prepositions. A noun can follow each of them.
-const PREPOSITIONS: &[&str] = &[
+pub const PREPOSITIONS: &[&str] = &[
     "of", "in", "on", "at", "for", "with", "from", "by", "into", "onto", "through", "under",
     "over", "between", "without", "about",
 ];

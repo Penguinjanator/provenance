@@ -116,8 +116,7 @@ pub fn error_json(output: &Output) -> serde_json::Value {
     serde_json::from_str::<serde_json::Value>(stderr.trim_end()).unwrap()["error"].clone()
 }
 
-/// The synthetic Issue 9 PDF. The builder makes every word, so no dictionary
-/// content from the standard is present.
+/// The synthetic Issue 9 PDF uses artificial entries, including test homographs.
 pub fn dictionary_pdf() -> &'static [u8] {
     static PDF: OnceLock<Vec<u8>> = OnceLock::new();
     PDF.get_or_init(|| build_pdf(APPROVED_TABLE_ROWS, UNAPPROVED_TABLE_ROWS))
@@ -168,9 +167,12 @@ fn unapproved_entry(index: usize) -> FixtureEntry {
     let (headword, part_of_speech) = match index {
         0 => ("attach".to_owned(), "n"),
         1 => (NOUN_AND_VERB_WORD.to_owned(), "v"),
-        index if index + 1 == UNAPPROVED_TABLE_ROWS => ("claim".to_owned(), "n"),
-        index if index + 2 == UNAPPROVED_TABLE_ROWS => (UNAPPROVED_NOUN.to_owned(), "n"),
-        index if index + 3 == UNAPPROVED_TABLE_ROWS => (UNAPPROVED_VERB.to_owned(), "v"),
+        index if index + 1 == UNAPPROVED_TABLE_ROWS => ("filter".to_owned(), "v"),
+        index if index + 2 == UNAPPROVED_TABLE_ROWS => ("file".to_owned(), "v"),
+        index if index + 3 == UNAPPROVED_TABLE_ROWS => ("enter".to_owned(), "v"),
+        index if index + 4 == UNAPPROVED_TABLE_ROWS => ("claim".to_owned(), "n"),
+        index if index + 5 == UNAPPROVED_TABLE_ROWS => (UNAPPROVED_NOUN.to_owned(), "n"),
+        index if index + 6 == UNAPPROVED_TABLE_ROWS => (UNAPPROVED_VERB.to_owned(), "v"),
         index => (format!("bunapproved{}", alpha_suffix(index - 2)), "n"),
     };
     FixtureEntry {
